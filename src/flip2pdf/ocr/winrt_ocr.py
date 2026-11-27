@@ -126,3 +126,31 @@ class WinRtOcrBackend(OcrBackend):
                 ).result()
 
         return asyncio.run(self._recognize_async(raw, w, h, inv_scale))
+
+
+def install_windows_ocr_language(lang: str = "en-US") -> dict:
+    """Ensure a Windows OCR language pack is installed, triggering a UAC prompt if needed."""
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        return {"installed": False, "reason": "Windows-only feature"}
+
+    from winrt.windows.media.ocr import OcrEngine
+
+    installed = [l.language_tag for l in OcrEngine.available_recognizer_languages]
+    if any(t.lower() == lang.lower() for t in installed):
+        return {"installed": True, "already_present": True, "languages": installed}
+
+    cap = f"Language.OCR~~~{lang}~0.0.1.0"
+    ps_cmd = (
+        f"Start-Process powershell -Verb RunAs -Wait -ArgumentList "
+        f"'-NoProfile -Command \"Add-WindowsCapability -Online -Name ''{cap}''\"'"
+    )
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=True)
+    updated = [l.language_tag for l in OcrEngine.available_recognizer_languages]
+    return {
+        "installed": any(t.lower() == lang.lower() for t in updated),
+        "already_present": False,
+        "languages": updated,
+    }

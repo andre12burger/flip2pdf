@@ -7,7 +7,7 @@ spelling when they are similar enough, so positions stay exact while misspelling
 
 import difflib
 import re
-from flip2pdf.models import OcrLine
+from flip2pdf.models import OcrLine, OcrWord
 
 _NORM = re.compile(r"[^0-9a-z]")
 
@@ -42,9 +42,9 @@ def correct_with_reference(lines: list[OcrLine], reference_text: str, min_ratio:
     word_to_line = {id(w): li for li, ln in enumerate(lines) for w in ln.words}
 
     matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    split_replacements: dict[int, list[OcrWord]] = {}
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
-            # Same normalized word: adopt reference casing/punctuation (e.g., 'Who' -> 'who').
             pairs = zip(range(i1, i2), range(j1, j2))
         elif tag == "replace" and (i2 - i1) == (j2 - j1):
             pairs = (
@@ -52,6 +52,23 @@ def correct_with_reference(lines: list[OcrLine], reference_text: str, min_ratio:
                 for i, j in zip(range(i1, i2), range(j1, j2))
                 if _safe_swap(a[i], b[j], min_ratio)
             )
+        elif tag == "replace" and (i2 - i1) == 1 and 2 <= (j2 - j1) <= 3:
+            # Split glued OCR token (e.g. 'ofthe' -> 'of' + 'the') proportionally across its box width
+            joined_ref = "".join(b[j1:j2])
+            if difflib.SequenceMatcher(None, a[i1], joined_ref).ratio() >= 0.8:
+                orig_w = words[i1]
+                tokens_new = ref_tokens[j1:j2]
+                total_len = max(1, sum(len(t) for t in tokens_new))
+                cur_x = orig_w.x
+                parts: list[OcrWord] = []
+                for t in tokens_new:
+                    pw = max(1.0, orig_w.w * (len(t) / total_len))
+                    parts.append(OcrWord(t, cur_x, orig_w.y, pw, orig_w.h))
+                    cur_x += pw
+                split_replacements[id(orig_w)] = parts
+                corrected += 1
+                touched_lines.add(word_to_line[id(orig_w)])
+            continue
         else:
             continue
         for i, j in pairs:
@@ -61,5 +78,10 @@ def correct_with_reference(lines: list[OcrLine], reference_text: str, min_ratio:
                 touched_lines.add(word_to_line[id(words[i])])
 
     for li in touched_lines:
+        if split_replacements:
+            rebuilt: list[OcrWord] = []
+            for w in lines[li].words:
+                rebuilt.extend(split_replacements.get(id(w), [w]))
+            lines[li].words = rebuilt
         lines[li].text = " ".join(w.text for w in lines[li].words)
     return corrected

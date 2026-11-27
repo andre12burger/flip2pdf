@@ -153,3 +153,29 @@ def test_reference_correction_ignores_letter_spaced_titles():
     line = _line([("Tyranny", 10.0), ("of", 120.0), ("Dragons", 160.0)])
     correct_with_reference([line], "T y r a n n y o f Dragons")
     assert [w.text for w in line.words] == ["Tyranny", "of", "Dragons"]
+
+
+def test_reference_correction_splits_glued_words():
+    line = _line([("Cult", 10.0), ("ofthe", 60.0), ("Dragon", 130.0)])
+    fixed = correct_with_reference([line], "Cult of the Dragon")
+    assert fixed == 1
+    assert [w.text for w in line.words] == ["Cult", "of", "the", "Dragon"]
+    assert line.words[1].x == 60.0
+    assert line.words[2].x > 60.0
+
+
+def test_offline_spell_post_fixes_ocr_errors_and_keeps_proper_nouns():
+    from flip2pdf.ocr.spell_post import correct_ocr_spelling
+
+    line = _line([
+        ("Though", 10.0),
+        ("thc", 80.0),
+        ("Waterdeep", 120.0),
+        ("allies", 220.0),
+        ("ofthe", 280.0),
+        ("frec", 350.0),
+        ("world.", 410.0),
+    ])
+    fixed = correct_ocr_spelling([line])
+    assert fixed >= 3
+    assert [w.text for w in line.words] == ["Though", "the", "Waterdeep", "allies", "of", "the", "free", "world."]

@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     p_verify = sub.add_parser("verify", help="Verify PDF resolution, page count, and selectable text.")
     p_verify.add_argument("pdf_path", help="Path to the PDF file to check.")
 
+    p_setup = sub.add_parser("setup", help="Install optional Windows OCR language pack (triggers UAC prompt).")
+    p_setup.add_argument("--lang", default="en-US", help="BCP-47 language tag to install (default: en-US).")
+
     p_build = sub.add_parser("build", help="Build a searchable PDF from a source.")
     p_build.add_argument("source", help="URL, .html, .har, .pdf, or image folder.")
     p_build.add_argument("-o", "--output", required=True, help="Output PDF path.")
@@ -75,6 +78,13 @@ def main(argv: list[str] | None = None) -> int:
         report = verify_pdf(args.pdf_path)
         print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
         return 0 if report.status == "OK" else 2
+
+    if args.command == "setup":
+        from flip2pdf.ocr.winrt_ocr import install_windows_ocr_language
+
+        res = install_windows_ocr_language(args.lang)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("installed") else 1
 
     cfg = BuildConfig(
         quality=args.quality,

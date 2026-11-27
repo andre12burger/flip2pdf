@@ -14,6 +14,7 @@ from flip2pdf.models import BuildConfig, BuildReport, PageAsset
 from flip2pdf.ocr import create_ocr_backend
 from flip2pdf.ocr.correct import correct_with_reference
 from flip2pdf.ocr.layout import sort_reading_order
+from flip2pdf.ocr.spell_post import correct_ocr_spelling
 from flip2pdf.pipeline.fetcher import _fetch_one
 from flip2pdf.pdf.builder import PdfBuilder
 
@@ -57,6 +58,12 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
 
     spec = resolve_source(source)
     ocr = create_ocr_backend(cfg.ocr_engine, cfg.ocr_lang)
+    ocr_lang = getattr(ocr, "language", "")
+    if getattr(ocr, "name", "") == "winrt" and ocr_lang and not ocr_lang.lower().startswith("en"):
+        spec.warnings.append(
+            f"Windows OCR is using '{ocr_lang}' (en-US not installed); applying offline English spell-correction. "
+            "Run 'flip2pdf setup --lang en-US' to install native English OCR."
+        )
     builder = PdfBuilder(
         title=spec.title,
         author=spec.author,
@@ -95,6 +102,8 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
                     ref = spec.page_texts.get(expected_idx) if cfg.use_reference_text else None
                     if ref:
                         corrected_words += correct_with_reference(ordered, ref)
+                    elif cfg.ocr_engine != "none":
+                        corrected_words += correct_ocr_spelling(ordered)
                     builder.add_page(im, ordered)
             expected_idx += 1
 

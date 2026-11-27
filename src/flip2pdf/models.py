@@ -25,6 +25,7 @@ class SourceSpec:
     pages: list[PageAsset]
     author: str = ""
     warnings: list[str] = field(default_factory=list)
+    page_texts: dict[int, str] = field(default_factory=dict)  # Optional original text per page (1-based)
 
 
 @dataclass(slots=True)
@@ -56,9 +57,11 @@ class BuildConfig:
 
     quality: int = 92
     ocr_engine: str = "auto"  # "auto" | "winrt" | "rapidocr" | "none"
+    ocr_lang: str = "auto"  # BCP-47 tag (e.g. "en-US"); "auto" prefers en-US when installed
     ocr_target_height: int = 2400
     max_concurrency: int = 6
     target_width_pt: float = 612.0
+    use_reference_text: bool = True
 
 
 @dataclass(slots=True)
@@ -73,3 +76,7 @@ class BuildReport:
     avg_lines_per_page: float
     elapsed_seconds: float
     size_mb: float
+    ocr_language: str = ""
+    reference_text_pages: int = 0
+    corrected_words: int = 0
+    warnings: list[str] = field(default_factory=list)

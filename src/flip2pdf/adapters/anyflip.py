@@ -1,7 +1,9 @@
 """AnyFlip CDN adapter (resolves book URLs via online.anyflip.com config.js)."""
 
+import gzip
 import json
 import re
+import xml.etree.ElementTree as ET
 import httpx
 from flip2pdf.adapters.base import SourceAdapter
 from flip2pdf.models import PageAsset, SourceSpec
@@ -46,6 +48,26 @@ def parse_anyflip_config(
     return SourceSpec(adapter_name=adapter_name, title=title, pages=pages)
 
 
+def fetch_book_text(base_cdn: str) -> dict[int, str]:
+    """Fetch the original per-page PDF text that FlipHTML5/AnyFlip expose for in-book search (may be absent)."""
+    try:
+        resp = httpx.get(f"{base_cdn.rstrip('/')}/files/search/bookText.xml", timeout=20.0, follow_redirects=True)
+        if resp.status_code >= 400:
+            return {}
+        raw = resp.content
+        try:
+            raw = gzip.decompress(raw)
+        except OSError:
+            pass
+        root = ET.fromstring(raw.decode("utf-8", errors="replace"))
+        pages_el = root.find("pages") if root.tag != "pages" else root
+        if pages_el is None:
+            return {}
+        return {int(p.attrib["Index"]): (p.text or "") for p in pages_el if "Index" in p.attrib}
+    except (httpx.HTTPError, ET.ParseError, ValueError):
+        return {}
+
+
 def resolve_html_config_cdn(base_cdn: str, adapter_name: str) -> SourceSpec:
     """Fetch mobile/javascript/config.js from a FlipHTML5/AnyFlip CDN and probe /files/large/."""
     config_url = f"{base_cdn.rstrip('/')}/mobile/javascript/config.js"
@@ -62,6 +84,9 @@ def resolve_html_config_cdn(base_cdn: str, adapter_name: str) -> SourceSpec:
                 spec.warnings.append("/files/large/ unavailable; fell back to /files/mobile/.")
         except httpx.HTTPError:
             pass
+    spec.page_texts = fetch_book_text(base_cdn)
+    if not spec.page_texts:
+        spec.warnings.append("No original text (bookText.xml) available; using OCR text only.")
     return spec
 
 

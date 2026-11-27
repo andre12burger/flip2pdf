@@ -8,8 +8,10 @@ from flip2pdf.adapters.anyflip import AnyFlipAdapter, parse_anyflip_config
 from flip2pdf.adapters.fliphtml5 import FlipHtml5Adapter
 from flip2pdf.adapters.folder import FolderAdapter
 from flip2pdf.adapters.har_adapter import HarAdapter
-from flip2pdf.models import BuildConfig, OcrLine
+from flip2pdf.models import BuildConfig, OcrLine, OcrWord
+from flip2pdf.ocr.correct import correct_with_reference
 from flip2pdf.ocr.layout import sort_reading_order
+from flip2pdf.pdf.builder import PdfBuilder
 from flip2pdf.pdf.verifier import verify_pdf
 from flip2pdf.pipeline.runner import run_build
 
@@ -98,3 +100,56 @@ def test_end_to_end_folder_build(tmp_path: Path):
     if engine == "winrt":
         assert v_report.pages_with_text >= 1
         assert v_report.status == "OK"
+
+
+def _line(words: list[tuple[str, float]], y: float = 100.0, h: float = 20.0) -> OcrLine:
+    ws = [OcrWord(t, x, y, len(t) * 9.0, h) for t, x in words]
+    x0, x1 = ws[0].x, ws[-1].x + ws[-1].w
+    return OcrLine(" ".join(t for t, _ in words), x0, y, x1 - x0, h, ws)
+
+
+def test_text_layer_word_positions_match_ocr_boxes(tmp_path: Path):
+    """Every OCR word must land at its exact x position, with one uniform baseline per line."""
+    line = _line([("Justified", 50.0), ("text", 200.0), ("with", 320.0), ("wide", 480.0), ("gaps", 700.0)])
+    builder = PdfBuilder(target_width_pt=800.0)
+    builder.add_page(Image.new("RGB", (800, 400), "white"), [line])
+    out = tmp_path / "layer.pdf"
+    builder.save(out)
+
+    doc = pymupdf.open(out)
+    pdf_words = doc[0].get_text("words")
+    text = doc[0].get_text().strip()
+    doc.close()
+
+    assert text == "Justified text with wide gaps"
+    assert [w[4] for w in pdf_words] == ["Justified", "text", "with", "wide", "gaps"]
+    for pw, ow in zip(pdf_words, line.words):
+        assert abs(pw[0] - ow.x) < 0.5
+    assert len({round(pw[3], 1) for pw in pdf_words}) == 1  # same baseline/bottom for the whole line
+
+
+def test_text_layer_handles_special_characters(tmp_path: Path):
+    line = _line([("Faerûn’s", 20.0), ("(cult)", 200.0), ("\\path", 350.0)])
+    builder = PdfBuilder(target_width_pt=600.0)
+    builder.add_page(Image.new("RGB", (600, 300), "white"), [line])
+    out = tmp_path / "chars.pdf"
+    builder.save(out)
+    doc = pymupdf.open(out)
+    assert doc[0].get_text().strip() == "Faerûn’s (cult) \\path"
+    doc.close()
+
+
+def test_reference_correction_fixes_spelling_but_not_positions():
+    line = _line([("Characters", 10.0), ("begin", 120.0), ("at", 200.0), ("Ist", 240.0), ("level,", 290.0), ("Who", 380.0)])
+    before = [(w.x, w.y, w.w, w.h) for w in line.words]
+    fixed = correct_with_reference([line], "Characters begin at 1st level, who")
+    assert fixed == 2
+    assert [w.text for w in line.words] == ["Characters", "begin", "at", "1st", "level,", "who"]
+    assert [(w.x, w.y, w.w, w.h) for w in line.words] == before
+    assert line.text == "Characters begin at 1st level, who"
+
+
+def test_reference_correction_ignores_letter_spaced_titles():
+    line = _line([("Tyranny", 10.0), ("of", 120.0), ("Dragons", 160.0)])
+    correct_with_reference([line], "T y r a n n y o f Dragons")
+    assert [w.text for w in line.words] == ["Tyranny", "of", "Dragons"]

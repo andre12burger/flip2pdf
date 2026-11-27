@@ -11,7 +11,7 @@ class WinRtOcrBackend(OcrBackend):
 
     name = "winrt"
 
-    def __init__(self) -> None:
+    def __init__(self, lang: str = "auto") -> None:
         from winrt.windows.graphics.imaging import (
             BitmapAlphaMode,
             BitmapPixelFormat,
@@ -24,9 +24,37 @@ class WinRtOcrBackend(OcrBackend):
         self._BitmapPixelFormat = BitmapPixelFormat
         self._BitmapAlphaMode = BitmapAlphaMode
         self._DataWriter = DataWriter
-        self._engine = OcrEngine.try_create_from_user_profile_languages()
+        self._engine = self._create_engine(OcrEngine, lang)
         if self._engine is None:
             raise RuntimeError("Windows OCR engine unavailable for current user profile languages.")
+        self.language = self._engine.recognizer_language.language_tag
+
+    @staticmethod
+    def available_languages() -> list[str]:
+        from winrt.windows.media.ocr import OcrEngine
+
+        return [l.language_tag for l in OcrEngine.available_recognizer_languages]
+
+    @staticmethod
+    def _create_engine(OcrEngine, lang: str):
+        installed = [l.language_tag for l in OcrEngine.available_recognizer_languages]
+        wanted = lang
+        if lang == "auto":
+            # English-trained dictionary gives better results on English books than e.g. pt-BR.
+            wanted = next((t for t in installed if t.lower().startswith("en")), "")
+        if wanted:
+            match = next((t for t in installed if t.lower() == wanted.lower()), None)
+            if match is None and lang != "auto":
+                raise RuntimeError(
+                    f"Windows OCR language '{lang}' is not installed (installed: {installed}). "
+                    f"Install it with (admin PowerShell): "
+                    f"Add-WindowsCapability -Online -Name 'Language.OCR~~~{lang}~0.0.1.0'"
+                )
+            if match:
+                from winrt.windows.globalization import Language
+
+                return OcrEngine.try_create_from_language(Language(match))
+        return OcrEngine.try_create_from_user_profile_languages()
 
     async def _recognize_async(self, rgba_bytes: bytes, w: int, h: int, inv_scale: float) -> list[OcrLine]:
         writer = self._DataWriter()

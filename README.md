@@ -10,7 +10,8 @@ Ferramenta rápida, modular e pronta para agentes (**CLI + Servidor MCP**) para 
   - **Captura `.har`:** arquivo `.har` exportado do DevTools (*Network -> Export HAR*) — funciona para quase qualquer leitor web sem código específico por site.
   - **Pasta de imagens:** `.webp`, `.jpg`, `.jpeg`, `.png` em ordem natural.
   - **PDF existente:** aplica OCR nativo alinhado em PDFs escaneados ou só-imagem.
-- **OCR rápido em memória:** usa `Windows.Media.Ocr` (`pywinrt`) direto em buffers `RGBA8` no Windows (sem arquivos temporários nem subprocessos), com fallback para `rapidocr-onnxruntime` em Linux/macOS.
+- **OCR rápido em memória:** usa `Windows.Media.Ocr` (`pywinrt`) direto em buffers `RGBA8` no Windows (sem arquivos temporários nem subprocessos), com seleção de idioma (`--lang en-US`, recomendável instalar o pacote OCR em inglês no Windows via PowerShell admin: `Add-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0'`) e opção `--ocr rapidocr` (modelo neural PP-OCRv4, mais preciso em scans ruidosos sem `bookText.xml`, porém mais lento em CPU) também usada como fallback em Linux/macOS.
+- **Camada de texto estilo `OCRmyPDF`:** stream PDF único por página (`BT ... ET`) com baseline e fonte uniformes por linha e escala horizontal (`Tz`) exata palavra por palavra, garantindo seleção contínua sem pular palavras; quando o CDN expõe `bookText.xml`, corrige automaticamente pequenos erros de OCR mantendo as coordenadas exatas (desative com `--no-reference-text`).
 - **Ordenação inteligente por colunas (*XY-Cut* recursivo):** mantém títulos largos no topo e lê coluna esquerda antes da direita.
 - **Verificação de qualidade (`verify`):** checa resolução mínima/média, contagem de páginas, cobertura de texto selecionável e amostra extraída.
 - **Servidor MCP (`flip2pdf-mcp`):** pronto para uso por agentes autônomos.

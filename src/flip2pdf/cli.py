@@ -34,6 +34,16 @@ def main(argv: list[str] | None = None) -> int:
         help="OCR backend (default: auto).",
     )
     p_build.add_argument("--concurrency", type=int, default=6, help="Max concurrent downloads.")
+    p_build.add_argument(
+        "--lang",
+        default="auto",
+        help="OCR language tag, e.g. en-US (default: auto = English if installed, else Windows profile language).",
+    )
+    p_build.add_argument(
+        "--no-reference-text",
+        action="store_true",
+        help="Do not correct OCR words with the original text exposed by the flipbook CDN.",
+    )
 
     # Allow shorthand: flip2pdf <source> -o <output>
     args, unknown = parser.parse_known_args(argv)
@@ -51,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
                     "adapter": spec.adapter_name,
                     "title": spec.title,
                     "page_count": len(spec.pages),
+                    "reference_text_pages": len(spec.page_texts),
                     "sample_first_page": spec.pages[0].url or str(spec.pages[0].local_path or "<bytes>"),
                     "warnings": spec.warnings,
                 },
@@ -68,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     cfg = BuildConfig(
         quality=args.quality,
         ocr_engine=args.ocr,
+        ocr_lang=args.lang,
         max_concurrency=args.concurrency,
+        use_reference_text=not args.no_reference_text,
     )
     report = run_build(args.source, Path(args.output), cfg)
     print(json.dumps(asdict(report), indent=2, ensure_ascii=False))

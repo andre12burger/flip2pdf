@@ -1,12 +1,12 @@
-"""Base interface for OCR engines with OCRmyPDF-inspired image preprocessing."""
+"""Base interface for OCR engines."""
 
 from abc import ABC, abstractmethod
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image
 from flip2pdf.models import OcrLine
 
 
 def preprocess_for_ocr(image: Image.Image, target_height: int) -> tuple[Image.Image, float]:
-    """Scale and enhance contrast/sharpness on an OCR-only copy without altering the PDF image."""
+    """Scale an OCR-only RGB copy to target_height without altering the PDF image."""
     w, h = image.size
     if target_height > 0 and h != target_height:
         scale = target_height / float(h)
@@ -16,12 +16,7 @@ def preprocess_for_ocr(image: Image.Image, target_height: int) -> tuple[Image.Im
     else:
         work = image
         inv_scale = 1.0
-
-    # Grayscale + gentle autocontrast + unsharp mask helps on textured parchment backgrounds & small footnotes
-    gray = ImageOps.grayscale(work)
-    enhanced = ImageOps.autocontrast(gray, cutoff=1)
-    sharpened = enhanced.filter(ImageFilter.UnsharpMask(radius=1.0, percent=120, threshold=3))
-    return sharpened, inv_scale
+    return work, inv_scale
 
 
 class OcrBackend(ABC):

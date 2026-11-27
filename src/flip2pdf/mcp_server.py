@@ -19,6 +19,7 @@ def inspect_source(source: str) -> dict:
         "adapter": spec.adapter_name,
         "title": spec.title,
         "page_count": len(spec.pages),
+        "reference_text_pages": len(spec.page_texts),
         "sample_first_page": spec.pages[0].url or str(spec.pages[0].local_path or "<bytes>"),
         "warnings": spec.warnings,
     }
@@ -30,9 +31,20 @@ def build_searchable_pdf(
     output_path: str,
     quality: int = 92,
     ocr_engine: str = "auto",
+    ocr_lang: str = "auto",
+    use_reference_text: bool = True,
 ) -> dict:
-    """Build a high-resolution searchable PDF from a URL, saved HTML, .har file, or image folder."""
-    cfg = BuildConfig(quality=quality, ocr_engine=ocr_engine)
+    """Build a high-resolution searchable PDF from a URL, saved HTML, .har file, or image folder.
+
+    ocr_lang: BCP-47 tag such as 'en-US' ('auto' prefers English when installed).
+    use_reference_text: fix OCR spelling with the original text exposed by flipbook CDNs (AnyFlip/FlipHTML5).
+    """
+    cfg = BuildConfig(
+        quality=quality,
+        ocr_engine=ocr_engine,
+        ocr_lang=ocr_lang,
+        use_reference_text=use_reference_text,
+    )
     report = run_build(source, Path(output_path), cfg)
     return asdict(report)
 

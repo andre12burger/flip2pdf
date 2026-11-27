@@ -8,12 +8,13 @@ class NoOpOcrBackend(OcrBackend):
     """Skips OCR when ocr_engine='none'."""
 
     name = "none"
+    language = ""
 
-    def recognize(self, image, target_height: int = 1800):
+    def recognize(self, image, target_height: int = 2400):
         return []
 
 
-def create_ocr_backend(preferred: str = "auto") -> OcrBackend:
+def create_ocr_backend(preferred: str = "auto", lang: str = "auto") -> OcrBackend:
     """Create the requested OCR backend or auto-select the fastest available one."""
     if preferred == "none":
         return NoOpOcrBackend()
@@ -22,7 +23,7 @@ def create_ocr_backend(preferred: str = "auto") -> OcrBackend:
         try:
             from flip2pdf.ocr.winrt_ocr import WinRtOcrBackend
 
-            return WinRtOcrBackend()
+            return WinRtOcrBackend(lang=lang)
         except Exception:
             if preferred == "winrt":
                 raise

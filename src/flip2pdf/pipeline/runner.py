@@ -12,6 +12,7 @@ import httpx
 from flip2pdf.adapters import resolve_source
 from flip2pdf.models import BuildConfig, BuildReport, PageAsset
 from flip2pdf.ocr import create_ocr_backend
+from flip2pdf.ocr.correct import correct_with_reference
 from flip2pdf.ocr.layout import sort_reading_order
 from flip2pdf.pipeline.fetcher import _fetch_one
 from flip2pdf.pdf.builder import PdfBuilder
@@ -55,7 +56,7 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
     t0 = time.perf_counter()
 
     spec = resolve_source(source)
-    ocr = create_ocr_backend(cfg.ocr_engine)
+    ocr = create_ocr_backend(cfg.ocr_engine, cfg.ocr_lang)
     builder = PdfBuilder(
         title=spec.title,
         author=spec.author,
@@ -71,6 +72,7 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
     total_pages = len(spec.pages)
     failed_pages: list[int] = []
     first_error: str | None = None
+    corrected_words = 0
 
     while expected_idx <= total_pages:
         item = out_q.get()
@@ -90,6 +92,9 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
                     w_px, h_px = im.size
                     lines = ocr.recognize(im, target_height=cfg.ocr_target_height)
                     ordered = sort_reading_order(lines, float(w_px), float(h_px))
+                    ref = spec.page_texts.get(expected_idx) if cfg.use_reference_text else None
+                    if ref:
+                        corrected_words += correct_with_reference(ordered, ref)
                     builder.add_page(im, ordered)
             expected_idx += 1
 
@@ -110,4 +115,8 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
         avg_lines_per_page=round(builder.total_lines / ok_pages, 1),
         elapsed_seconds=round(elapsed, 2),
         size_mb=round(size_mb, 2),
+        ocr_language=getattr(ocr, "language", ""),
+        reference_text_pages=len(spec.page_texts) if cfg.use_reference_text else 0,
+        corrected_words=corrected_words,
+        warnings=spec.warnings,
     )

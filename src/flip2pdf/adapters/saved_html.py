@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from flip2pdf.adapters.anyflip import parse_anyflip_config
+from flip2pdf.adapters.anyflip import fetch_book_text, parse_anyflip_config
 from flip2pdf.adapters.base import SourceAdapter
 from flip2pdf.models import SourceSpec
 
@@ -35,7 +35,9 @@ class SavedHtmlAdapter(SourceAdapter):
             if not cdn_match:
                 cdn_match = _CDN_URL_RE.search(js_text.replace("\\/", "/"))
             if cdn_match:
-                return parse_anyflip_config(js_text, cdn_match.group(0), adapter_name=self.name)
+                spec = parse_anyflip_config(js_text, cdn_match.group(0), adapter_name=self.name)
+                spec.page_texts = fetch_book_text(cdn_match.group(0))
+                return spec
 
         raise ValueError(
             f"Could not find flipbook config.js or CDN URL in saved HTML: {html_path}"

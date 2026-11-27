@@ -70,6 +70,7 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
     expected_idx = 1
     total_pages = len(spec.pages)
     failed_pages: list[int] = []
+    first_error: str | None = None
 
     while expected_idx <= total_pages:
         item = out_q.get()
@@ -82,6 +83,8 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
             page_bytes, page_err = ready.pop(expected_idx)
             if not page_bytes:
                 failed_pages.append(expected_idx)
+                if first_error is None and page_err:
+                    first_error = page_err
             else:
                 with Image.open(io.BytesIO(page_bytes)) as im:
                     w_px, h_px = im.size
@@ -91,6 +94,8 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
             expected_idx += 1
 
     producer.join(timeout=5.0)
+    if len(failed_pages) == total_pages:
+        raise RuntimeError(f"All {total_pages} pages failed to download (first error: {first_error})")
     out_file = Path(output_path)
     size_mb = builder.save(out_file)
     elapsed = time.perf_counter() - t0

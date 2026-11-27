@@ -11,7 +11,12 @@ _ANYFLIP_RE = re.compile(
 )
 
 
-def parse_anyflip_config(js_text: str, base_cdn_url: str, adapter_name: str = "anyflip") -> SourceSpec:
+def parse_anyflip_config(
+    js_text: str,
+    base_cdn_url: str,
+    adapter_name: str = "anyflip",
+    prefer_large: bool = True,
+) -> SourceSpec:
     """Parse AnyFlip config.js text into a SourceSpec."""
     match = re.search(r"var\s+htmlConfig\s*=\s*(\{.*\})\s*;?\s*$", js_text, re.DOTALL)
     if not match:
@@ -27,15 +32,16 @@ def parse_anyflip_config(js_text: str, base_cdn_url: str, adapter_name: str = "a
     pages: list[PageAsset] = []
     if pages_raw:
         for idx, entry in enumerate(pages_raw, start=1):
-            rel = (entry.get("n") or [""])[0].replace("\\/", "/")
-            # Prefer /files/large/ over /files/mobile/ for maximum resolution
-            rel = rel.lstrip("./").replace("files/mobile/", "files/large/")
+            rel = (entry.get("n") or [""])[0].replace("\\/", "/").lstrip("./")
+            if prefer_large:
+                rel = rel.replace("files/mobile/", "files/large/")
             if not rel.startswith("files/"):
-                rel = f"files/large/{idx}.webp"
+                rel = f"files/large/{idx}.webp" if prefer_large else f"files/mobile/{idx}.webp"
             pages.append(PageAsset(index=idx, url=f"{base}/{rel}"))
     elif page_count > 0:
+        folder = "large" if prefer_large else "mobile"
         for idx in range(1, page_count + 1):
-            pages.append(PageAsset(index=idx, url=f"{base}/files/large/{idx}.webp"))
+            pages.append(PageAsset(index=idx, url=f"{base}/files/{folder}/{idx}.webp"))
 
     return SourceSpec(adapter_name=adapter_name, title=title, pages=pages)
 
@@ -58,4 +64,15 @@ class AnyFlipAdapter(SourceAdapter):
 
         resp = httpx.get(config_url, timeout=20.0, follow_redirects=True)
         resp.raise_for_status()
-        return parse_anyflip_config(resp.text, base_cdn, adapter_name=self.name)
+        spec = parse_anyflip_config(resp.text, base_cdn, adapter_name=self.name, prefer_large=True)
+        if spec.pages and spec.pages[0].url and "/files/large/" in spec.pages[0].url:
+            try:
+                head = httpx.head(spec.pages[0].url, timeout=10.0, follow_redirects=True)
+                if head.status_code >= 400:
+                    spec = parse_anyflip_config(
+                        resp.text, base_cdn, adapter_name=self.name, prefer_large=False
+                    )
+                    spec.warnings.append("/files/large/ unavailable; fell back to /files/mobile/.")
+            except httpx.HTTPError:
+                pass
+        return spec

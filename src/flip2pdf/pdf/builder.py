@@ -31,30 +31,35 @@ class PdfBuilder:
         page.insert_image(pymupdf.Rect(0, 0, self._target_width_pt, height_pt), stream=img_bytes)
 
         for line in lines:
-            text = line.text.strip()
-            if not text:
-                continue
-            x_min = line.x * scale
-            y_min = line.y * scale
-            box_w = max(1.0, line.w * scale)
-            box_h = max(2.0, line.h * scale)
-            y_max = y_min + box_h
+            tokens = line.words if line.words else [line]
+            for idx_tok, tok in enumerate(tokens):
+                raw_txt = tok.text.strip()
+                if not raw_txt:
+                    continue
+                # Append trailing space between words on the same line for clean copy-paste
+                txt = f"{raw_txt} " if (line.words and idx_tok < len(tokens) - 1) else raw_txt
+                x_min = tok.x * scale
+                y_min = tok.y * scale
+                box_w = max(1.0, tok.w * scale)
+                box_h = max(2.0, tok.h * scale)
+                y_max = y_min + box_h
 
-            fontsize = max(3.0, box_h * 0.85)
-            text_len = pymupdf.get_text_length(text, fontname="helv", fontsize=fontsize)
-            sx = (box_w / text_len) if text_len > 0 else 1.0
-            sx = max(0.3, min(sx, 3.0))
+                fontsize = max(3.0, box_h * 0.85)
+                text_len = pymupdf.get_text_length(raw_txt, fontname="helv", fontsize=fontsize)
+                sx = (box_w / text_len) if text_len > 0 else 1.0
+                sx = max(0.3, min(sx, 3.0))
 
-            origin = pymupdf.Point(x_min, y_max - box_h * 0.15)
-            page.insert_text(
-                origin,
-                text,
-                fontsize=fontsize,
-                fontname="helv",
-                render_mode=3,
-                morph=(origin, pymupdf.Matrix(sx, 1.0)),
-            )
-            self.total_lines += 1
+                origin = pymupdf.Point(x_min, y_max - box_h * 0.15)
+                page.insert_text(
+                    origin,
+                    txt,
+                    fontsize=fontsize,
+                    fontname="helv",
+                    render_mode=3,
+                    morph=(origin, pymupdf.Matrix(sx, 1.0)),
+                )
+            if line.text.strip():
+                self.total_lines += 1
 
     def save(self, output_path: Path) -> float:
         """Finalize metadata, write PDF to disk, and return file size in MB."""

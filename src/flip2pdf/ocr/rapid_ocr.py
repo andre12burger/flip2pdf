@@ -3,7 +3,7 @@
 import numpy as np
 from PIL import Image
 from flip2pdf.models import OcrLine
-from flip2pdf.ocr.base import OcrBackend, normalize_for_ocr
+from flip2pdf.ocr.base import OcrBackend, preprocess_for_ocr
 
 
 class RapidOcrBackend(OcrBackend):
@@ -16,8 +16,8 @@ class RapidOcrBackend(OcrBackend):
 
         self._ocr = RapidOCR()
 
-    def recognize(self, image: Image.Image, target_height: int = 1800) -> list[OcrLine]:
-        scaled_img, inv_scale = normalize_for_ocr(image, target_height)
+    def recognize(self, image: Image.Image, target_height: int = 2400) -> list[OcrLine]:
+        scaled_img, inv_scale = preprocess_for_ocr(image, target_height)
         rgb = np.array(scaled_img.convert("RGB"))
         res, _ = self._ocr(rgb)
         lines: list[OcrLine] = []

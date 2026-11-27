@@ -46,6 +46,25 @@ def parse_anyflip_config(
     return SourceSpec(adapter_name=adapter_name, title=title, pages=pages)
 
 
+def resolve_html_config_cdn(base_cdn: str, adapter_name: str) -> SourceSpec:
+    """Fetch mobile/javascript/config.js from a FlipHTML5/AnyFlip CDN and probe /files/large/."""
+    config_url = f"{base_cdn.rstrip('/')}/mobile/javascript/config.js"
+    resp = httpx.get(config_url, timeout=20.0, follow_redirects=True)
+    resp.raise_for_status()
+    spec = parse_anyflip_config(resp.text, base_cdn, adapter_name=adapter_name, prefer_large=True)
+    if spec.pages and spec.pages[0].url and "/files/large/" in spec.pages[0].url:
+        try:
+            head = httpx.head(spec.pages[0].url, timeout=10.0, follow_redirects=True)
+            if head.status_code >= 400:
+                spec = parse_anyflip_config(
+                    resp.text, base_cdn, adapter_name=adapter_name, prefer_large=False
+                )
+                spec.warnings.append("/files/large/ unavailable; fell back to /files/mobile/.")
+        except httpx.HTTPError:
+            pass
+    return spec
+
+
 class AnyFlipAdapter(SourceAdapter):
     """Resolves AnyFlip URLs directly from the public online.anyflip.com CDN."""
 
@@ -58,21 +77,5 @@ class AnyFlipAdapter(SourceAdapter):
         m = _ANYFLIP_RE.match(source.strip())
         if not m:
             raise ValueError(f"Invalid AnyFlip URL: {source}")
-        user_slug, book_slug = m.group(1), m.group(2)
-        base_cdn = f"https://online.anyflip.com/{user_slug}/{book_slug}"
-        config_url = f"{base_cdn}/mobile/javascript/config.js"
-
-        resp = httpx.get(config_url, timeout=20.0, follow_redirects=True)
-        resp.raise_for_status()
-        spec = parse_anyflip_config(resp.text, base_cdn, adapter_name=self.name, prefer_large=True)
-        if spec.pages and spec.pages[0].url and "/files/large/" in spec.pages[0].url:
-            try:
-                head = httpx.head(spec.pages[0].url, timeout=10.0, follow_redirects=True)
-                if head.status_code >= 400:
-                    spec = parse_anyflip_config(
-                        resp.text, base_cdn, adapter_name=self.name, prefer_large=False
-                    )
-                    spec.warnings.append("/files/large/ unavailable; fell back to /files/mobile/.")
-            except httpx.HTTPError:
-                pass
-        return spec
+        base_cdn = f"https://online.anyflip.com/{m.group(1)}/{m.group(2)}"
+        return resolve_html_config_cdn(base_cdn, adapter_name=self.name)

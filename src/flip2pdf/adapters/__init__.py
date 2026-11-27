@@ -2,6 +2,7 @@
 
 from flip2pdf.adapters.anyflip import AnyFlipAdapter
 from flip2pdf.adapters.base import SourceAdapter
+from flip2pdf.adapters.fliphtml5 import FlipHtml5Adapter
 from flip2pdf.adapters.folder import FolderAdapter
 from flip2pdf.adapters.har_adapter import HarAdapter
 from flip2pdf.adapters.pdf_adapter import PdfAdapter
@@ -10,6 +11,7 @@ from flip2pdf.models import SourceSpec
 
 ADAPTERS: list[SourceAdapter] = [
     AnyFlipAdapter(),
+    FlipHtml5Adapter(),
     SavedHtmlAdapter(),
     HarAdapter(),
     PdfAdapter(),

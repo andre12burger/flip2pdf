@@ -2,8 +2,8 @@
 
 import asyncio
 from PIL import Image
-from flip2pdf.models import OcrLine
-from flip2pdf.ocr.base import OcrBackend, normalize_for_ocr
+from flip2pdf.models import OcrLine, OcrWord
+from flip2pdf.ocr.base import OcrBackend, preprocess_for_ocr
 
 
 class WinRtOcrBackend(OcrBackend):
@@ -46,13 +46,25 @@ class WinRtOcrBackend(OcrBackend):
 
         lines: list[OcrLine] = []
         for line in result.lines:
-            words = list(line.words)
-            if not words:
+            words_raw = list(line.words)
+            if not words_raw:
                 continue
-            min_x = min(w_obj.bounding_rect.x for w_obj in words) * inv_scale
-            min_y = min(w_obj.bounding_rect.y for w_obj in words) * inv_scale
-            max_x = max(w_obj.bounding_rect.x + w_obj.bounding_rect.width for w_obj in words) * inv_scale
-            max_y = max(w_obj.bounding_rect.y + w_obj.bounding_rect.height for w_obj in words) * inv_scale
+            word_objs: list[OcrWord] = []
+            for w_obj in words_raw:
+                r = w_obj.bounding_rect
+                word_objs.append(
+                    OcrWord(
+                        text=w_obj.text,
+                        x=r.x * inv_scale,
+                        y=r.y * inv_scale,
+                        w=max(1.0, r.width * inv_scale),
+                        h=max(2.0, r.height * inv_scale),
+                    )
+                )
+            min_x = min(wd.x for wd in word_objs)
+            min_y = min(wd.y for wd in word_objs)
+            max_x = max(wd.x + wd.w for wd in word_objs)
+            max_y = max(wd.y + wd.h for wd in word_objs)
             lines.append(
                 OcrLine(
                     text=line.text,
@@ -60,12 +72,13 @@ class WinRtOcrBackend(OcrBackend):
                     y=min_y,
                     w=max(1.0, max_x - min_x),
                     h=max(2.0, max_y - min_y),
+                    words=word_objs,
                 )
             )
         return lines
 
-    def recognize(self, image: Image.Image, target_height: int = 1800) -> list[OcrLine]:
-        scaled_img, inv_scale = normalize_for_ocr(image, target_height)
+    def recognize(self, image: Image.Image, target_height: int = 2400) -> list[OcrLine]:
+        scaled_img, inv_scale = preprocess_for_ocr(image, target_height)
         rgba = scaled_img.convert("RGBA")
         w, h = rgba.size
         raw = rgba.tobytes()

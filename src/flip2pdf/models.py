@@ -28,8 +28,8 @@ class SourceSpec:
 
 
 @dataclass(slots=True)
-class OcrLine:
-    """Single recognized line of text with pixel bounding box."""
+class OcrWord:
+    """Single recognized word with pixel bounding box."""
 
     text: str
     x: float
@@ -39,12 +39,24 @@ class OcrLine:
 
 
 @dataclass(slots=True)
+class OcrLine:
+    """Single recognized line of text with pixel bounding box and optional word boxes."""
+
+    text: str
+    x: float
+    y: float
+    w: float
+    h: float
+    words: list[OcrWord] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class BuildConfig:
     """Configuration for building a searchable PDF."""
 
     quality: int = 92
     ocr_engine: str = "auto"  # "auto" | "winrt" | "rapidocr" | "none"
-    ocr_target_height: int = 1800
+    ocr_target_height: int = 2400
     max_concurrency: int = 6
     target_width_pt: float = 612.0
 

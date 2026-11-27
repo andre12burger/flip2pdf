@@ -5,6 +5,7 @@ import pymupdf
 from PIL import Image, ImageDraw
 
 from flip2pdf.adapters.anyflip import AnyFlipAdapter, parse_anyflip_config
+from flip2pdf.adapters.fliphtml5 import FlipHtml5Adapter
 from flip2pdf.adapters.folder import FolderAdapter
 from flip2pdf.adapters.har_adapter import HarAdapter
 from flip2pdf.models import BuildConfig, OcrLine
@@ -20,6 +21,7 @@ def test_parse_anyflip_config_prefers_large():
     assert len(spec.pages) == 2
     assert spec.pages[0].url == "https://online.anyflip.com/abc/xyz/files/large/1.webp"
     assert AnyFlipAdapter().can_handle("https://anyflip.com/lwrj/tdos/basic")
+    assert FlipHtml5Adapter().can_handle("https://fliphtml5.com/abcd/efgh/")
 
 
 def test_har_adapter_filters_and_sorts(tmp_path: Path):

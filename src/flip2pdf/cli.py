@@ -1,0 +1,79 @@
+"""Command-line interface for flip2pdf."""
+
+import argparse
+import json
+from dataclasses import asdict
+from pathlib import Path
+from flip2pdf.adapters import resolve_source
+from flip2pdf.models import BuildConfig
+from flip2pdf.pdf.verifier import verify_pdf
+from flip2pdf.pipeline.runner import run_build
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="flip2pdf",
+        description="Build fast, high-resolution, searchable PDFs from flipbooks, HARs, saved HTML, image folders, or PDFs.",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    p_inspect = sub.add_parser("inspect", help="Inspect a source without building a PDF.")
+    p_inspect.add_argument("source", help="URL, .html, .har, .pdf, or image folder.")
+
+    p_verify = sub.add_parser("verify", help="Verify PDF resolution, page count, and selectable text.")
+    p_verify.add_argument("pdf_path", help="Path to the PDF file to check.")
+
+    p_build = sub.add_parser("build", help="Build a searchable PDF from a source.")
+    p_build.add_argument("source", help="URL, .html, .har, .pdf, or image folder.")
+    p_build.add_argument("-o", "--output", required=True, help="Output PDF path.")
+    p_build.add_argument("--quality", type=int, default=92, help="JPEG quality (default: 92).")
+    p_build.add_argument(
+        "--ocr",
+        default="auto",
+        choices=["auto", "winrt", "rapidocr", "none"],
+        help="OCR backend (default: auto).",
+    )
+    p_build.add_argument("--concurrency", type=int, default=6, help="Max concurrent downloads.")
+
+    # Allow shorthand: flip2pdf <source> -o <output>
+    args, unknown = parser.parse_known_args(argv)
+    if args.command is None:
+        args = p_build.parse_args(argv)
+        args.command = "build"
+    elif unknown:
+        parser.parse_args(argv)
+
+    if args.command == "inspect":
+        spec = resolve_source(args.source)
+        print(
+            json.dumps(
+                {
+                    "adapter": spec.adapter_name,
+                    "title": spec.title,
+                    "page_count": len(spec.pages),
+                    "sample_first_page": spec.pages[0].url or str(spec.pages[0].local_path or "<bytes>"),
+                    "warnings": spec.warnings,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    if args.command == "verify":
+        report = verify_pdf(args.pdf_path)
+        print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
+        return 0 if report.status == "OK" else 2
+
+    cfg = BuildConfig(
+        quality=args.quality,
+        ocr_engine=args.ocr,
+        max_concurrency=args.concurrency,
+    )
+    report = run_build(args.source, Path(args.output), cfg)
+    print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -132,6 +132,8 @@ def install_windows_ocr_language(lang: str = "en-US") -> dict:
     """Ensure a Windows OCR language pack is installed, triggering a UAC prompt if needed."""
     import subprocess
     import sys
+    import tempfile
+    from pathlib import Path
 
     if sys.platform != "win32":
         return {"installed": False, "reason": "Windows-only feature"}
@@ -143,14 +145,22 @@ def install_windows_ocr_language(lang: str = "en-US") -> dict:
         return {"installed": True, "already_present": True, "languages": installed}
 
     cap = f"Language.OCR~~~{lang}~0.0.1.0"
+    log_path = Path(tempfile.gettempdir()) / f"flip2pdf_ocr_setup_{lang}.log"
+    inner_script = (
+        f"try {{ Add-WindowsCapability -Online -Name '{cap}' -ErrorAction Stop | Out-File '{log_path}' -Encoding utf8 }} "
+        f"catch {{ $_ | Out-File '{log_path}' -Encoding utf8; exit 1 }}"
+    )
     ps_cmd = (
         f"Start-Process powershell -Verb RunAs -Wait -ArgumentList "
-        f"'-NoProfile -Command \"Add-WindowsCapability -Online -Name ''{cap}''\"'"
+        f"@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', \"{inner_script}\")"
     )
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=True)
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
     updated = [l.language_tag for l in OcrEngine.available_recognizer_languages]
+    ok = any(t.lower() == lang.lower() for t in updated)
+    log_text = log_path.read_text(encoding="utf-8-sig", errors="ignore").strip() if log_path.is_file() else ""
     return {
-        "installed": any(t.lower() == lang.lower() for t in updated),
+        "installed": ok,
         "already_present": False,
         "languages": updated,
+        "log": log_text,
     }

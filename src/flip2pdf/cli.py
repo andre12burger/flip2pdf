@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from flip2pdf.adapters import resolve_source
 from flip2pdf.models import BuildConfig
-from flip2pdf.pdf.verifier import verify_pdf
+from flip2pdf.pdf.verifier import inspect_pdf_pages, verify_pdf
 from flip2pdf.pipeline.runner import run_build
 
 
@@ -22,6 +22,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Verify PDF resolution, page count, and selectable text.")
     p_verify.add_argument("pdf_path", help="Path to the PDF file to check.")
+    p_verify.add_argument("--csv", dest="csv_path", help="Optional output CSV path for per-page audit stats.")
+    p_verify.add_argument("--code", default="", help="Book code for CSV export (e.g. HOTDQ).")
+    p_verify.add_argument("--lang", default="EN", help="Language tag for CSV export (default: EN).")
+    p_verify.add_argument("--title", default="", help="Material title for CSV export.")
 
     p_setup = sub.add_parser("setup", help="Install optional Windows OCR language pack (triggers UAC prompt).")
     p_setup.add_argument("--lang", default="en-US", help="BCP-47 language tag to install (default: en-US).")
@@ -76,6 +80,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verify":
         report = verify_pdf(args.pdf_path)
+        if args.csv_path:
+            import csv
+
+            pages = inspect_pdf_pages(args.pdf_path)
+            title = args.title or Path(args.pdf_path).stem
+            out_csv = Path(args.csv_path)
+            out_csv.parent.mkdir(parents=True, exist_ok=True)
+            with open(out_csv, "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["Code", "Language", "Material Title", "Page #", "Width (px)", "Chars", "Words", "OCR Lines", "Page Status", "Notes"])
+                for p in pages:
+                    w.writerow([args.code, args.lang, title, p.page_num, p.width_px, p.chars, p.words, p.lines, p.suggested_status, ""])
         print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
         return 0 if report.status == "OK" else 2
 

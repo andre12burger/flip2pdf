@@ -1,8 +1,20 @@
 """PDF quality verification utility (resolution, text coverage, and integrity checks)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import pymupdf
+
+
+@dataclass(slots=True)
+class PageStats:
+    """Per-page audit metrics for spreadsheet/CSV export."""
+
+    page_num: int
+    width_px: int
+    chars: int
+    words: int
+    lines: int
+    suggested_status: str
 
 
 @dataclass(slots=True)
@@ -18,10 +30,40 @@ class VerifyReport:
     min_image_width_px: int
     avg_image_width_px: int
     total_chars: int
+    total_words: int
     avg_chars_per_page: float
     status: str  # "OK" | "WARNING"
     warnings: list[str]
     sample_text: str
+
+
+def inspect_pdf_pages(pdf_path: str | Path) -> list[PageStats]:
+    """Return per-page image width, char count, word count, and line count."""
+    path = Path(pdf_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"PDF not found: {path}")
+
+    doc = pymupdf.open(path)
+    stats: list[PageStats] = []
+    try:
+        for idx in range(doc.page_count):
+            page = doc[idx]
+            imgs = page.get_images(full=True)
+            width_px = max((int(img[2]) for img in imgs if img[2] > 0), default=0)
+            txt = page.get_text().strip()
+            chars = len(txt)
+            words = len(page.get_text("words"))
+            lines = len(txt.splitlines()) if txt else 0
+            if idx == 0 or chars < 80:
+                status = "Capa/Mapa"
+            elif chars < 1200:
+                status = "Parcial / Tradução"
+            else:
+                status = "100% Auditada"
+            stats.append(PageStats(idx + 1, width_px, chars, words, lines, status))
+    finally:
+        doc.close()
+    return stats
 
 
 def verify_pdf(pdf_path: str | Path) -> VerifyReport:
@@ -38,6 +80,7 @@ def verify_pdf(pdf_path: str | Path) -> VerifyReport:
         empty_text_pages: list[int] = []
         image_widths: list[int] = []
         total_chars = 0
+        total_words = 0
         sample_text = ""
 
         for idx in range(page_count):
@@ -54,6 +97,7 @@ def verify_pdf(pdf_path: str | Path) -> VerifyReport:
             if txt:
                 pages_with_text += 1
                 total_chars += len(txt)
+                total_words += len(page.get_text("words"))
                 if not sample_text and len(txt) >= 40:
                     sample_text = txt[:300]
             else:
@@ -93,6 +137,7 @@ def verify_pdf(pdf_path: str | Path) -> VerifyReport:
         min_image_width_px=min_w,
         avg_image_width_px=avg_w,
         total_chars=total_chars,
+        total_words=total_words,
         avg_chars_per_page=avg_chars,
         status="WARNING" if warnings else "OK",
         warnings=warnings,

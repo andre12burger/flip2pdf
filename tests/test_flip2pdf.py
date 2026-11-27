@@ -12,7 +12,7 @@ from flip2pdf.models import BuildConfig, OcrLine, OcrWord
 from flip2pdf.ocr.correct import correct_with_reference
 from flip2pdf.ocr.layout import sort_reading_order
 from flip2pdf.pdf.builder import PdfBuilder
-from flip2pdf.pdf.verifier import verify_pdf
+from flip2pdf.pdf.verifier import inspect_pdf_pages, verify_pdf
 from flip2pdf.pipeline.runner import run_build
 
 
@@ -179,3 +179,18 @@ def test_offline_spell_post_fixes_ocr_errors_and_keeps_proper_nouns():
     fixed = correct_ocr_spelling([line])
     assert fixed >= 3
     assert [w.text for w in line.words] == ["Though", "the", "Waterdeep", "allies", "of", "the", "free", "world."]
+
+
+def test_inspect_pdf_pages_and_total_words(tmp_path: Path):
+    line = _line([("Dragon", 20.0), ("Queen", 100.0)])
+    builder = PdfBuilder(target_width_pt=600.0)
+    builder.add_page(Image.new("RGB", (600, 300), "white"), [line])
+    out = tmp_path / "stats.pdf"
+    builder.save(out)
+
+    rep = verify_pdf(out)
+    assert rep.total_words == 2
+    pages = inspect_pdf_pages(out)
+    assert len(pages) == 1
+    assert pages[0].words == 2
+    assert pages[0].width_px == 600

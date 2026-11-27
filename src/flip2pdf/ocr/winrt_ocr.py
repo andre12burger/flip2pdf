@@ -145,19 +145,28 @@ def install_windows_ocr_language(lang: str = "en-US") -> dict:
         return {"installed": True, "already_present": True, "languages": installed}
 
     cap = f"Language.OCR~~~{lang}~0.0.1.0"
-    log_path = Path(tempfile.gettempdir()) / f"flip2pdf_ocr_setup_{lang}.log"
-    inner_script = (
-        f"try {{ Add-WindowsCapability -Online -Name '{cap}' -ErrorAction Stop | Out-File '{log_path}' -Encoding utf8 }} "
-        f"catch {{ $_ | Out-File '{log_path}' -Encoding utf8; exit 1 }}"
+    tmp_dir = Path(tempfile.gettempdir())
+    log_path = tmp_dir / f"flip2pdf_ocr_setup_{lang}.log"
+    script_path = tmp_dir / f"flip2pdf_ocr_setup_{lang}.ps1"
+    script_path.write_text(
+        f"try {{\n"
+        f"    Add-WindowsCapability -Online -Name '{cap}' -ErrorAction Stop | Out-File -FilePath '{log_path}' -Encoding utf8\n"
+        f"}} catch {{\n"
+        f"    $_ | Out-String | Out-File -FilePath '{log_path}' -Encoding utf8\n"
+        f"    exit 1\n"
+        f"}}\n",
+        encoding="utf-8",
     )
     ps_cmd = (
         f"Start-Process powershell -Verb RunAs -Wait -ArgumentList "
-        f"@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', \"{inner_script}\")"
+        f"@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '{script_path}')"
     )
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+    proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, check=False)
     updated = [l.language_tag for l in OcrEngine.available_recognizer_languages]
     ok = any(t.lower() == lang.lower() for t in updated)
     log_text = log_path.read_text(encoding="utf-8-sig", errors="ignore").strip() if log_path.is_file() else ""
+    if not log_text and proc.stderr:
+        log_text = proc.stderr.strip()
     return {
         "installed": ok,
         "already_present": False,

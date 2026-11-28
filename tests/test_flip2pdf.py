@@ -190,7 +190,10 @@ def test_inspect_pdf_pages_and_total_words(tmp_path: Path):
 
     rep = verify_pdf(out)
     assert rep.total_words == 2
+    assert rep.has_toc is False
     pages = inspect_pdf_pages(out)
     assert len(pages) == 1
     assert pages[0].words == 2
     assert pages[0].width_px == 600
+    assert pages[0].suggested_status == "Cover / Map"
+    assert inspect_pdf_pages(out, anomalies_only=True) == pages

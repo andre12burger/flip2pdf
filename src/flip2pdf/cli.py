@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument("--code", default="", help="Book code for CSV export (e.g. HOTDQ).")
     p_verify.add_argument("--lang", default="EN", help="Language tag for CSV export (default: EN).")
     p_verify.add_argument("--title", default="", help="Material title for CSV export.")
+    p_verify.add_argument("--anomalies-only", action="store_true", help="Export only non-OK pages to CSV.")
 
     p_setup = sub.add_parser("setup", help="Install optional Windows OCR language pack (triggers UAC prompt).")
     p_setup.add_argument("--lang", default="en-US", help="BCP-47 language tag to install (default: en-US).")
@@ -83,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.csv_path:
             import csv
 
-            pages = inspect_pdf_pages(args.pdf_path)
+            pages = inspect_pdf_pages(args.pdf_path, anomalies_only=args.anomalies_only)
             title = args.title or Path(args.pdf_path).stem
             out_csv = Path(args.csv_path)
             out_csv.parent.mkdir(parents=True, exist_ok=True)

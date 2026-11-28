@@ -29,6 +29,7 @@ class VerifyReport:
     empty_text_pages: list[int]
     min_image_width_px: int
     avg_image_width_px: int
+    has_toc: bool
     total_chars: int
     total_words: int
     avg_chars_per_page: float
@@ -37,7 +38,7 @@ class VerifyReport:
     sample_text: str
 
 
-def inspect_pdf_pages(pdf_path: str | Path) -> list[PageStats]:
+def inspect_pdf_pages(pdf_path: str | Path, anomalies_only: bool = False) -> list[PageStats]:
     """Return per-page image width, char count, word count, and line count."""
     path = Path(pdf_path)
     if not path.is_file():
@@ -55,11 +56,13 @@ def inspect_pdf_pages(pdf_path: str | Path) -> list[PageStats]:
             words = len(page.get_text("words"))
             lines = len(txt.splitlines()) if txt else 0
             if idx == 0 or chars < 80:
-                status = "Capa/Mapa"
+                status = "Cover / Map"
             elif chars < 1200:
-                status = "Parcial / Tradução"
+                status = "Partial / Low Text"
             else:
-                status = "100% Auditada"
+                status = "Verified OK"
+            if anomalies_only and status == "Verified OK":
+                continue
             stats.append(PageStats(idx + 1, width_px, chars, words, lines, status))
     finally:
         doc.close()
@@ -82,6 +85,7 @@ def verify_pdf(pdf_path: str | Path) -> VerifyReport:
         total_chars = 0
         total_words = 0
         sample_text = ""
+        has_toc = bool(doc.get_toc(simple=True))
 
         for idx in range(page_count):
             page = doc[idx]
@@ -136,6 +140,7 @@ def verify_pdf(pdf_path: str | Path) -> VerifyReport:
         empty_text_pages=empty_text_pages,
         min_image_width_px=min_w,
         avg_image_width_px=avg_w,
+        has_toc=has_toc,
         total_chars=total_chars,
         total_words=total_words,
         avg_chars_per_page=avg_chars,

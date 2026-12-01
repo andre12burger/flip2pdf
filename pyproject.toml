@@ -7,13 +7,18 @@ name = "flip2pdf"
 version = "0.1.0"
 description = "Fast searchable PDF builder from flipbook CDNs, saved HTML, HAR captures, image folders, and scanned PDFs."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
     "pymupdf>=1.24",
+    "pikepdf>=9.0",
     "pillow>=10.0",
+    "numpy>=1.26",
     "httpx>=0.27",
     "mcp>=1.0",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.2",
+    "structlog>=24.1",
     "opencv-python-headless>=4.9",
     "symspellpy>=6.7",
     "winrt-runtime>=2.0; sys_platform == 'win32'",
@@ -26,7 +31,12 @@ dependencies = [
 
 [project.optional-dependencies]
 ocr-fallback = ["rapidocr-onnxruntime>=1.2"]
-dev = ["pytest>=8.0"]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.4",
+    "mypy>=1.10",
+]
 
 [project.scripts]
 flip2pdf = "flip2pdf.cli:main"
@@ -37,3 +47,29 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+disallow_any_generics = true
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = [
+    "pikepdf.*",
+    "pymupdf.*",
+    "mcp.*",
+    "winrt.*",
+    "cv2.*",
+    "rapidocr_onnxruntime.*",
+    "symspellpy.*",
+]
+ignore_missing_imports = true

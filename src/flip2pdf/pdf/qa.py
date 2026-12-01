@@ -133,6 +133,8 @@ def _detect_missed_text_regions(
     except ImportError:
         return 100.0 if word_rects else 0.0, []
 
+    max_dim = max(1.0, float(page.rect.width), float(page.rect.height))
+    render_scale = min(render_scale, 1500.0 / max_dim)
     mat = pymupdf.Matrix(render_scale, render_scale)
     pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csGRAY, alpha=False)
     gray = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
@@ -534,4 +536,252 @@ def benchmark_against_ground_truth(
         avg_word_recall_pct=round(sum(p.bag_of_words_recall_pct for p in text_pages) / len(text_pages), 2),
         avg_reading_order_pct=round(sum(p.reading_order_pct for p in text_pages) / len(text_pages), 2),
         pages=page_metrics,
+    )
+
+
+AUDIT_SCHEMA_VERSION = 2
+
+
+@dataclass(slots=True)
+class FullPageAudit:
+    """Complete per-page audit record for Tab 11 and persistent history."""
+
+    page_num: int
+    width_px: int
+    height_px: int
+    chars: int
+    words: int
+    ocr_lines: int
+    is_full_page_scan: bool
+    clean_word_ratio_pct: float
+    ink_coverage_pct: float
+    missed_text_regions: int
+    quality_score: float
+    page_status: str
+    pct_vs_book_avg: float = 0.0
+    notes: str = ""
+
+
+@dataclass(slots=True)
+class FullPdfAudit:
+    """Complete per-file audit record for Tab 10 and persistent history."""
+
+    schema_version: int
+    pdf_path: str
+    size_mb: float
+    page_count: int
+    has_toc: bool
+    pdf_type: str
+    ocr_status: str
+    pages_with_text: int
+    full_page_scan_pages: int
+    total_chars: int
+    total_words: int
+    avg_chars_per_page: float
+    avg_words_per_page: float
+    min_width_px: int
+    avg_width_px: int
+    clean_word_ratio_pct: float
+    avg_ink_coverage_pct: float
+    ocr_health_pct: float
+    flagged_pages_count: int
+    flagged_pages: list[int]
+    detected_language: str
+    sample_text: str
+    elapsed_seconds: float
+    pages: list[FullPageAudit] = field(default_factory=list)
+
+
+def _detect_language_hint(text: str) -> str:
+    """Quick heuristic to distinguish PT-BR vs EN from extracted sample text."""
+    low = " " + re.sub(r"[^a-zà-öø-ÿ]+", " ", text.lower()) + " "
+    pt_hits = sum(low.count(w) for w in (" que ", " para ", " com ", " uma ", " dos ", " das ", " não ", " você ", " nível ", " personagem ", " aventura ", " capítulo "))
+    en_hits = sum(low.count(w) for w in (" the ", " and ", " with ", " that ", " from ", " your ", " level ", " character ", " adventure ", " chapter ", " damage ", " dungeon "))
+    if pt_hits == 0 and en_hits == 0:
+        return "Unknown"
+    return "PT-BR" if pt_hits > en_hits else "EN"
+
+
+def _page_image_info(page: pymupdf.Page) -> tuple[int, int, bool]:
+    """Return (max_img_width_px, max_img_height_px, is_full_page_scan)."""
+    max_w, max_h = 0, 0
+    full_scan = False
+    p_w, p_h = float(page.rect.width or 1.0), float(page.rect.height or 1.0)
+    for info in page.get_image_info(xrefs=False):
+        w = int(info.get("width", 0) or 0)
+        h = int(info.get("height", 0) or 0)
+        if w * h > max_w * max_h:
+            max_w, max_h = w, h
+        bbox = info.get("bbox")
+        if bbox and len(bbox) == 4:
+            bw = abs(float(bbox[2]) - float(bbox[0]))
+            bh = abs(float(bbox[3]) - float(bbox[1]))
+            if bw >= p_w * 0.82 and bh >= p_h * 0.82 and w >= 400 and h >= 400:
+                full_scan = True
+    return max_w, max_h, full_scan
+
+
+def audit_pdf_full(
+    pdf_path: str | Path,
+    run_visual_ink_on_scans: bool = True,
+    render_scale: float = 1.15,
+) -> FullPdfAudit:
+    """
+    Complete, deterministic audit of every page in a PDF:
+      - Tier 1 (all pages, instant): chars, words, lines, resolution, TOC, scan detection, clean-word ratio.
+      - Tier 2 (Scanned+OCR pages only, when run_visual_ink_on_scans=True): OpenCV ink coverage & missed regions.
+      - Skips OpenCV on Native Vector PDFs (100% digital text) and Image-Only PDFs (0% OCR) for max speed.
+    """
+    src = Path(pdf_path)
+    t0 = time.perf_counter()
+    size_mb = round(src.stat().st_size / (1024 * 1024), 2)
+    doc = pymupdf.open(src)
+    try:
+        page_count = doc.page_count
+        has_toc = len(doc.get_toc()) > 0
+        raw_pages: list[FullPageAudit] = []
+        sample_chunks: list[str] = []
+
+        # Pass 1: fast vector/text + image scan across 100% of pages
+        scan_count = 0
+        text_pages_count = 0
+        for idx in range(page_count):
+            page = doc[idx]
+            txt = page.get_text("text").strip()
+            chars = len(txt)
+            words_raw = page.get_text("words")
+            word_strs = [w[4] for w in words_raw]
+            words_n = len(word_strs)
+            ocr_lines = len([ln for ln in txt.splitlines() if ln.strip()])
+            w_px, h_px, is_scan = _page_image_info(page)
+            if is_scan:
+                scan_count += 1
+            if words_n >= 10:
+                text_pages_count += 1
+            if len(sample_chunks) < 8 and chars >= 120:
+                sample_chunks.append(txt[:600])
+            clean_pct = _clean_word_ratio(word_strs)
+
+            raw_pages.append(
+                FullPageAudit(
+                    page_num=idx + 1,
+                    width_px=w_px,
+                    height_px=h_px,
+                    chars=chars,
+                    words=words_n,
+                    ocr_lines=ocr_lines,
+                    is_full_page_scan=is_scan,
+                    clean_word_ratio_pct=clean_pct,
+                    ink_coverage_pct=100.0 if (not is_scan and words_n > 0) else 0.0,
+                    missed_text_regions=0,
+                    quality_score=100.0,
+                    page_status="Verified OK",
+                )
+            )
+
+        # Classify overall PDF type
+        text_ratio = text_pages_count / max(1, page_count)
+        scan_ratio = scan_count / max(1, page_count)
+        widths = [p.width_px for p in raw_pages if p.width_px > 0]
+        min_w = min(widths) if widths else 0
+        avg_w = int(round(sum(widths) / len(widths))) if widths else 0
+
+        if text_pages_count == 0 or (text_ratio < 0.15 and sum(p.words for p in raw_pages) < page_count * 15):
+            ocr_status = "No - Image Only"
+            pdf_type = "Scanned (No OCR)"
+        elif scan_ratio >= 0.45:
+            ocr_status = "Yes - Selectable Text" if text_ratio >= 0.70 else "Partial"
+            pdf_type = "High-Res Scan (OCR)" if avg_w >= 1200 else "Standard Scan (OCR)"
+        else:
+            ocr_status = "Yes - Selectable Text" if text_ratio >= 0.65 else "Partial"
+            pdf_type = "Official PDF (Digital)"
+
+        # Pass 2: OpenCV ink coverage ONLY on Scanned+OCR pages (never wastes CPU on Digital Vector or Image-Only)
+        is_scanned_with_ocr = ocr_status != "No - Image Only" and pdf_type != "Official PDF (Digital)"
+        if run_visual_ink_on_scans and is_scanned_with_ocr:
+            for idx, p_rec in enumerate(raw_pages):
+                if not p_rec.is_full_page_scan:
+                    p_rec.ink_coverage_pct = 100.0 if p_rec.words > 0 else 0.0
+                    continue
+                page = doc[idx]
+                words_raw = page.get_text("words")
+                word_rects = [pymupdf.Rect(w[0], w[1], w[2], w[3]) for w in words_raw]
+                ink_cov, missed = _detect_missed_text_regions(page, word_rects, render_scale=render_scale)
+                p_rec.ink_coverage_pct = ink_cov
+                p_rec.missed_text_regions = len(missed)
+    finally:
+        doc.close()
+
+    total_chars = sum(p.chars for p in raw_pages)
+    total_words = sum(p.words for p in raw_pages)
+    avg_chars = round(total_chars / max(1, page_count), 1)
+    avg_words = round(total_words / max(1, page_count), 1)
+    # Book average across non-cover pages for % vs Book Avg
+    body_chars = [p.chars for p in raw_pages if p.chars >= 200]
+    ref_avg_chars = (sum(body_chars) / len(body_chars)) if body_chars else max(1.0, avg_chars)
+
+    flagged_pages: list[int] = []
+    for p in raw_pages:
+        p.pct_vs_book_avg = round((p.chars / max(1.0, ref_avg_chars)) * 100.0, 1)
+        if ocr_status == "No - Image Only":
+            p.quality_score = 0.0
+            p.page_status = "No OCR"
+            p.notes = "Image-only page (0 selectable text)"
+            flagged_pages.append(p.page_num)
+            continue
+
+        if p.chars < 60 and p.missed_text_regions <= 2:
+            p.page_status = "Cover / Map"
+            p.quality_score = 100.0
+            continue
+
+        if p.is_full_page_scan and run_visual_ink_on_scans and pdf_type != "Official PDF (Digital)":
+            missed_pen = min(35.0, p.missed_text_regions * 3.5)
+            p.quality_score = max(0.0, min(100.0, round(0.55 * p.ink_coverage_pct + 0.45 * p.clean_word_ratio_pct - missed_pen, 1)))
+        else:
+            p.quality_score = round(p.clean_word_ratio_pct, 1)
+
+        if p.quality_score >= 82.0 and p.chars >= 150:
+            p.page_status = "Verified OK"
+        elif p.quality_score >= 55.0:
+            p.page_status = "Partial / Low Text"
+            p.notes = f"Score {p.quality_score}% | Clean {p.clean_word_ratio_pct}% | Ink {p.ink_coverage_pct}% | Missed {p.missed_text_regions}"
+            flagged_pages.append(p.page_num)
+        else:
+            p.page_status = "Issue"
+            p.notes = f"Score {p.quality_score}% | Clean {p.clean_word_ratio_pct}% | Ink {p.ink_coverage_pct}% | Missed {p.missed_text_regions}"
+            flagged_pages.append(p.page_num)
+
+    scored_pages = [p for p in raw_pages if p.page_status != "Cover / Map"] or raw_pages
+    avg_clean = round(sum(p.clean_word_ratio_pct for p in scored_pages) / len(scored_pages), 1)
+    avg_ink = round(sum(p.ink_coverage_pct for p in scored_pages) / len(scored_pages), 1)
+    ocr_health = round(sum(p.quality_score for p in scored_pages) / len(scored_pages), 1)
+    sample_text = "\n---\n".join(sample_chunks)[:1500]
+    lang = _detect_language_hint(sample_text)
+
+    return FullPdfAudit(
+        schema_version=AUDIT_SCHEMA_VERSION,
+        pdf_path=str(src),
+        size_mb=size_mb,
+        page_count=page_count,
+        has_toc=has_toc,
+        pdf_type=pdf_type,
+        ocr_status=ocr_status,
+        pages_with_text=text_pages_count,
+        full_page_scan_pages=scan_count,
+        total_chars=total_chars,
+        total_words=total_words,
+        avg_chars_per_page=avg_chars,
+        avg_words_per_page=avg_words,
+        min_width_px=min_w,
+        avg_width_px=avg_w,
+        clean_word_ratio_pct=avg_clean,
+        avg_ink_coverage_pct=avg_ink,
+        ocr_health_pct=ocr_health,
+        flagged_pages_count=len(flagged_pages),
+        flagged_pages=flagged_pages,
+        detected_language=lang,
+        sample_text=sample_text,
+        elapsed_seconds=round(time.perf_counter() - t0, 2),
+        pages=raw_pages,
     )

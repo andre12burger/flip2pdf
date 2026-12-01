@@ -21,27 +21,62 @@ def main(argv: list[str] | None = None) -> int:
     p_inspect = sub.add_parser("inspect", help="Inspect a source without building a PDF.")
     p_inspect.add_argument("source", help="URL, .html, .har, .pdf, or image folder.")
 
-    p_verify = sub.add_parser("verify", help="Verify PDF resolution, page count, and selectable text.")
+    p_verify = sub.add_parser(
+        "verify", help="Verify PDF resolution, page count, and selectable text."
+    )
     p_verify.add_argument("pdf_path", help="Path to the PDF file to check.")
-    p_verify.add_argument("--csv", dest="csv_path", help="Optional output CSV path for per-page audit stats.")
-    p_verify.add_argument("--visual-out", dest="visual_out", help="Generate a human-inspectable 'permanent Ctrl+A' Visual QA overlay PDF.")
-    p_verify.add_argument("--pages", default=None, help="Optional 1-based page range for visual QA (e.g. '1-10,15').")
+    p_verify.add_argument(
+        "--csv", dest="csv_path", help="Optional output CSV path for per-page audit stats."
+    )
+    p_verify.add_argument(
+        "--visual-out",
+        dest="visual_out",
+        help="Generate a human-inspectable 'permanent Ctrl+A' Visual QA overlay PDF.",
+    )
+    p_verify.add_argument(
+        "--pages", default=None, help="Optional 1-based page range for visual QA (e.g. '1-10,15')."
+    )
     p_verify.add_argument("--code", default="", help="Book code for CSV export (e.g. HOTDQ).")
     p_verify.add_argument("--lang", default="EN", help="Language tag for CSV export (default: EN).")
     p_verify.add_argument("--title", default="", help="Material title for CSV export.")
-    p_verify.add_argument("--anomalies-only", action="store_true", help="Export only non-OK pages to CSV/visual QA.")
+    p_verify.add_argument(
+        "--anomalies-only", action="store_true", help="Export only non-OK pages to CSV/visual QA."
+    )
 
-    p_bench = sub.add_parser("benchmark", help="Benchmark flip2pdf OCR accuracy against an official vector PDF (e.g. WotC Basic Rules).")
-    p_bench.add_argument("ground_truth_pdf", help="Path to an official vector PDF with known-perfect selectable text.")
-    p_bench.add_argument("--pages", default="1-10", help="1-based page range to test (default: 1-10).")
-    p_bench.add_argument("--dpi", type=int, default=180, help="Rasterization DPI to simulate scan/flipbook (default: 180).")
-    p_bench.add_argument("--ocr", default="auto", choices=["auto", "winrt", "rapidocr", "none"], help="OCR backend.")
+    p_bench = sub.add_parser(
+        "benchmark",
+        help="Benchmark flip2pdf OCR accuracy against an official vector PDF (e.g. WotC Basic Rules).",
+    )
+    p_bench.add_argument(
+        "ground_truth_pdf",
+        help="Path to an official vector PDF with known-perfect selectable text.",
+    )
+    p_bench.add_argument(
+        "--pages", default="1-10", help="1-based page range to test (default: 1-10)."
+    )
+    p_bench.add_argument(
+        "--dpi",
+        type=int,
+        default=180,
+        help="Rasterization DPI to simulate scan/flipbook (default: 180).",
+    )
+    p_bench.add_argument(
+        "--ocr", default="auto", choices=["auto", "winrt", "rapidocr", "none"], help="OCR backend."
+    )
     p_bench.add_argument("--lang", default="auto", help="OCR language tag (default: auto).")
-    p_bench.add_argument("--visual-out", dest="visual_out", help="Optional Visual QA overlay PDF output path.")
-    p_bench.add_argument("--ocr-out", dest="ocr_out", help="Optional path to keep the rebuilt OCR PDF.")
+    p_bench.add_argument(
+        "--visual-out", dest="visual_out", help="Optional Visual QA overlay PDF output path."
+    )
+    p_bench.add_argument(
+        "--ocr-out", dest="ocr_out", help="Optional path to keep the rebuilt OCR PDF."
+    )
 
-    p_setup = sub.add_parser("setup", help="Install optional Windows OCR language pack (triggers UAC prompt).")
-    p_setup.add_argument("--lang", default="en-US", help="BCP-47 language tag to install (default: en-US).")
+    p_setup = sub.add_parser(
+        "setup", help="Install optional Windows OCR language pack (triggers UAC prompt)."
+    )
+    p_setup.add_argument(
+        "--lang", default="en-US", help="BCP-47 language tag to install (default: en-US)."
+    )
 
     p_build = sub.add_parser("build", help="Build a searchable PDF from a source.")
     p_build.add_argument("source", help="URL, .html, .har, .pdf, or image folder.")
@@ -82,7 +117,8 @@ def main(argv: list[str] | None = None) -> int:
                     "title": spec.title,
                     "page_count": len(spec.pages),
                     "reference_text_pages": len(spec.page_texts),
-                    "sample_first_page": spec.pages[0].url or str(spec.pages[0].local_path or "<bytes>"),
+                    "sample_first_page": spec.pages[0].url
+                    or str(spec.pages[0].local_path or "<bytes>"),
                     "warnings": spec.warnings,
                 },
                 indent=2,
@@ -111,9 +147,35 @@ def main(argv: list[str] | None = None) -> int:
             out_csv.parent.mkdir(parents=True, exist_ok=True)
             with open(out_csv, "w", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
-                w.writerow(["Code", "Language", "Material Title", "Page #", "Width (px)", "Chars", "Words", "OCR Lines", "Page Status", "Notes"])
+                w.writerow(
+                    [
+                        "Code",
+                        "Language",
+                        "Material Title",
+                        "Page #",
+                        "Width (px)",
+                        "Chars",
+                        "Words",
+                        "OCR Lines",
+                        "Page Status",
+                        "Notes",
+                    ]
+                )
                 for p in pages:
-                    w.writerow([args.code, args.lang, title, p.page_num, p.width_px, p.chars, p.words, p.lines, p.suggested_status, ""])
+                    w.writerow(
+                        [
+                            args.code,
+                            args.lang,
+                            title,
+                            p.page_num,
+                            p.width_px,
+                            p.chars,
+                            p.words,
+                            p.lines,
+                            p.suggested_status,
+                            "",
+                        ]
+                    )
         print(json.dumps(out_payload, indent=2, ensure_ascii=False))
         return 0 if report.status == "OK" else 2
 

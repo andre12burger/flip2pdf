@@ -25,11 +25,11 @@ class VisualQaPageResult:
     chars: int
     words: int
     blocks: int
-    ink_coverage_pct: float        # % of detected text-like ink covered by selectable PDF text boxes
-    missed_text_regions: int       # Number of text-like ink regions with NO selectable text box
-    clean_word_ratio_pct: float    # % of tokens that look like clean words (not OCR gibberish)
-    quality_score: float           # Composite 0..100 score
-    suggested_status: str          # "Verified OK" | "Partial / Low Text" | "Issue" | "Cover / Map"
+    ink_coverage_pct: float  # % of detected text-like ink covered by selectable PDF text boxes
+    missed_text_regions: int  # Number of text-like ink regions with NO selectable text box
+    clean_word_ratio_pct: float  # % of tokens that look like clean words (not OCR gibberish)
+    quality_score: float  # Composite 0..100 score
+    suggested_status: str  # "Verified OK" | "Partial / Low Text" | "Issue" | "Cover / Map"
 
 
 @dataclass(slots=True)
@@ -55,10 +55,10 @@ class BenchmarkPageResult:
     ocr_chars: int
     gt_words: int
     ocr_words: int
-    char_accuracy_pct: float       # 100 * (1 - CER)
-    word_accuracy_pct: float       # 100 * (1 - WER)
-    bag_of_words_recall_pct: float # % of ground-truth words found anywhere on the page
-    reading_order_pct: float       # Sequence similarity (penalizes scrambled 2-column order)
+    char_accuracy_pct: float  # 100 * (1 - CER)
+    word_accuracy_pct: float  # 100 * (1 - WER)
+    bag_of_words_recall_pct: float  # % of ground-truth words found anywhere on the page
+    reading_order_pct: float  # Sequence similarity (penalizes scrambled 2-column order)
 
 
 @dataclass(slots=True)
@@ -273,7 +273,10 @@ def generate_visual_qa_pdf(
                 score = 100.0
             else:
                 missed_penalty = min(35.0, len(missed_rects) * 3.5)
-                score = max(0.0, min(100.0, round(0.55 * ink_cov_pct + 0.45 * clean_pct - missed_penalty, 1)))
+                score = max(
+                    0.0,
+                    min(100.0, round(0.55 * ink_cov_pct + 0.45 * clean_pct - missed_penalty, 1)),
+                )
                 if score >= 82.0 and chars >= 300:
                     status = "Verified OK"
                 elif score >= 55.0:
@@ -305,20 +308,28 @@ def generate_visual_qa_pdf(
             # 1. Green translucent highlights on all selectable word boxes (permanent Ctrl+A)
             for wr in word_rects:
                 shape.draw_rect(wr)
-            shape.finish(color=(0.05, 0.55, 0.25), fill=(0.15, 0.85, 0.35), fill_opacity=0.22, width=0.35)
+            shape.finish(
+                color=(0.05, 0.55, 0.25), fill=(0.15, 0.85, 0.35), fill_opacity=0.22, width=0.35
+            )
 
             # 2. Red boxes around missed ink regions (text visible in image, missing from PDF text)
             if missed_rects:
                 for mr in missed_rects:
                     shape.draw_rect(mr)
-                shape.finish(color=(0.85, 0.08, 0.08), fill=(1.0, 0.15, 0.15), fill_opacity=0.18, width=1.2)
+                shape.finish(
+                    color=(0.85, 0.08, 0.08), fill=(1.0, 0.15, 0.15), fill_opacity=0.18, width=1.2
+                )
 
             # 3. Blue reading-order numbers on text blocks
             for b_idx, blk in enumerate(blocks, start=1):
                 bx0, by0 = blk[0], blk[1]
-                badge = pymupdf.Rect(max(2, bx0 - 2), max(18, by0 - 2), max(2, bx0 - 2) + 16, max(18, by0 - 2) + 11)
+                badge = pymupdf.Rect(
+                    max(2, bx0 - 2), max(18, by0 - 2), max(2, bx0 - 2) + 16, max(18, by0 - 2) + 11
+                )
                 shape.draw_rect(badge)
-                shape.finish(color=(0.05, 0.3, 0.75), fill=(0.05, 0.35, 0.85), fill_opacity=0.85, width=0.5)
+                shape.finish(
+                    color=(0.05, 0.3, 0.75), fill=(0.05, 0.35, 0.85), fill_opacity=0.85, width=0.5
+                )
                 qa_page.insert_text(
                     pymupdf.Point(badge.x0 + 2, badge.y1 - 2.5),
                     str(b_idx),
@@ -329,7 +340,15 @@ def generate_visual_qa_pdf(
 
             # 4. Top QA status banner
             banner_rect = pymupdf.Rect(0, 0, qa_page.rect.width, 16)
-            banner_color = (0.07, 0.45, 0.28) if status == "Verified OK" else (0.75, 0.45, 0.05) if status == "Partial / Low Text" else (0.7, 0.05, 0.05) if status == "Issue" else (0.15, 0.35, 0.65)
+            banner_color = (
+                (0.07, 0.45, 0.28)
+                if status == "Verified OK"
+                else (0.75, 0.45, 0.05)
+                if status == "Partial / Low Text"
+                else (0.7, 0.05, 0.05)
+                if status == "Issue"
+                else (0.15, 0.35, 0.65)
+            )
             shape.draw_rect(banner_rect)
             shape.finish(fill=banner_color, color=banner_color)
             shape.commit()
@@ -339,7 +358,9 @@ def generate_visual_qa_pdf(
                 f"Ink Coverage: {ink_cov_pct:.1f}% | Clean Words: {clean_pct:.1f}% | "
                 f"Missed Regions (Red): {len(missed_rects)} | Words: {len(word_strs)}"
             )
-            qa_page.insert_text(pymupdf.Point(6, 11.5), banner_txt, fontsize=8.5, fontname="helv", color=(1, 1, 1))
+            qa_page.insert_text(
+                pymupdf.Point(6, 11.5), banner_txt, fontsize=8.5, fontname="helv", color=(1, 1, 1)
+            )
 
         if qa_doc.page_count > 0:
             qa_doc.save(str(out), garbage=3, deflate=True)
@@ -410,7 +431,9 @@ def _compute_text_accuracy(gt_text: str, ocr_text: str) -> tuple[float, float, f
         return (100.0, 100.0, 100.0, 100.0) if not ocr_norm else (0.0, 0.0, 0.0, 0.0)
 
     # Character-level similarity (fast approximation of 1 - CER via SequenceMatcher ratio)
-    char_ratio = difflib.SequenceMatcher(None, gt_norm.lower(), ocr_norm.lower(), autojunk=False).ratio()
+    char_ratio = difflib.SequenceMatcher(
+        None, gt_norm.lower(), ocr_norm.lower(), autojunk=False
+    ).ratio()
 
     gt_words = re.findall(r"[a-zà-öø-ÿ0-9']+", gt_norm.lower())
     ocr_words = re.findall(r"[a-zà-öø-ÿ0-9']+", ocr_norm.lower())
@@ -534,10 +557,18 @@ def benchmark_against_ground_truth(
         ocr_engine=ocr_engine,
         ocr_lang=ocr_lang,
         elapsed_seconds=elapsed,
-        avg_char_accuracy_pct=round(sum(p.char_accuracy_pct for p in text_pages) / len(text_pages), 2),
-        avg_word_accuracy_pct=round(sum(p.word_accuracy_pct for p in text_pages) / len(text_pages), 2),
-        avg_word_recall_pct=round(sum(p.bag_of_words_recall_pct for p in text_pages) / len(text_pages), 2),
-        avg_reading_order_pct=round(sum(p.reading_order_pct for p in text_pages) / len(text_pages), 2),
+        avg_char_accuracy_pct=round(
+            sum(p.char_accuracy_pct for p in text_pages) / len(text_pages), 2
+        ),
+        avg_word_accuracy_pct=round(
+            sum(p.word_accuracy_pct for p in text_pages) / len(text_pages), 2
+        ),
+        avg_word_recall_pct=round(
+            sum(p.bag_of_words_recall_pct for p in text_pages) / len(text_pages), 2
+        ),
+        avg_reading_order_pct=round(
+            sum(p.reading_order_pct for p in text_pages) / len(text_pages), 2
+        ),
         pages=page_metrics,
     )
 
@@ -598,8 +629,40 @@ class FullPdfAudit:
 def _detect_language_hint(text: str) -> str:
     """Quick heuristic to distinguish PT-BR vs EN from extracted sample text."""
     low = " " + re.sub(r"[^a-zà-öø-ÿ]+", " ", text.lower()) + " "
-    pt_hits = sum(low.count(w) for w in (" que ", " para ", " com ", " uma ", " dos ", " das ", " não ", " você ", " nível ", " personagem ", " aventura ", " capítulo "))
-    en_hits = sum(low.count(w) for w in (" the ", " and ", " with ", " that ", " from ", " your ", " level ", " character ", " adventure ", " chapter ", " damage ", " dungeon "))
+    pt_hits = sum(
+        low.count(w)
+        for w in (
+            " que ",
+            " para ",
+            " com ",
+            " uma ",
+            " dos ",
+            " das ",
+            " não ",
+            " você ",
+            " nível ",
+            " personagem ",
+            " aventura ",
+            " capítulo ",
+        )
+    )
+    en_hits = sum(
+        low.count(w)
+        for w in (
+            " the ",
+            " and ",
+            " with ",
+            " that ",
+            " from ",
+            " your ",
+            " level ",
+            " character ",
+            " adventure ",
+            " chapter ",
+            " damage ",
+            " dungeon ",
+        )
+    )
     if pt_hits == 0 and en_hits == 0:
         return "Unknown"
     return "PT-BR" if pt_hits > en_hits else "EN"
@@ -689,7 +752,9 @@ def audit_pdf_full(
         min_w = min(widths) if widths else 0
         avg_w = int(round(sum(widths) / len(widths))) if widths else 0
 
-        if text_pages_count == 0 or (text_ratio < 0.15 and sum(p.words for p in raw_pages) < page_count * 15):
+        if text_pages_count == 0 or (
+            text_ratio < 0.15 and sum(p.words for p in raw_pages) < page_count * 15
+        ):
             ocr_status = "No - Image Only"
             pdf_type = "Scanned (No OCR)"
         elif scan_ratio >= 0.45:
@@ -700,7 +765,9 @@ def audit_pdf_full(
             pdf_type = "Official PDF (Digital)"
 
         # Pass 2: OpenCV ink coverage ONLY on Scanned+OCR pages (never wastes CPU on Digital Vector or Image-Only)
-        is_scanned_with_ocr = ocr_status != "No - Image Only" and pdf_type != "Official PDF (Digital)"
+        is_scanned_with_ocr = (
+            ocr_status != "No - Image Only" and pdf_type != "Official PDF (Digital)"
+        )
         if run_visual_ink_on_scans and is_scanned_with_ocr:
             for idx, p_rec in enumerate(raw_pages):
                 if not p_rec.is_full_page_scan:
@@ -709,7 +776,9 @@ def audit_pdf_full(
                 page = doc[idx]
                 words_raw = page.get_text("words")
                 word_rects = [pymupdf.Rect(w[0], w[1], w[2], w[3]) for w in words_raw]
-                ink_cov, missed = _detect_missed_text_regions(page, word_rects, render_scale=render_scale)
+                ink_cov, missed = _detect_missed_text_regions(
+                    page, word_rects, render_scale=render_scale
+                )
                 p_rec.ink_coverage_pct = ink_cov
                 p_rec.missed_text_regions = len(missed)
     finally:
@@ -740,7 +809,15 @@ def audit_pdf_full(
 
         if p.is_full_page_scan and run_visual_ink_on_scans and pdf_type != "Official PDF (Digital)":
             missed_pen = min(35.0, p.missed_text_regions * 3.5)
-            p.quality_score = max(0.0, min(100.0, round(0.55 * p.ink_coverage_pct + 0.45 * p.clean_word_ratio_pct - missed_pen, 1)))
+            p.quality_score = max(
+                0.0,
+                min(
+                    100.0,
+                    round(
+                        0.55 * p.ink_coverage_pct + 0.45 * p.clean_word_ratio_pct - missed_pen, 1
+                    ),
+                ),
+            )
         else:
             p.quality_score = round(p.clean_word_ratio_pct, 1)
 

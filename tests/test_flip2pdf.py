@@ -36,11 +36,17 @@ def test_har_adapter_filters_and_sorts(tmp_path: Path):
                 },
                 {
                     "request": {"url": "https://cdn.example.com/pages/10.webp", "headers": []},
-                    "response": {"status": 200, "content": {"mimeType": "image/webp", "size": 120000}},
+                    "response": {
+                        "status": 200,
+                        "content": {"mimeType": "image/webp", "size": 120000},
+                    },
                 },
                 {
                     "request": {"url": "https://cdn.example.com/pages/2.webp", "headers": []},
-                    "response": {"status": 200, "content": {"mimeType": "image/webp", "size": 110000}},
+                    "response": {
+                        "status": 200,
+                        "content": {"mimeType": "image/webp", "size": 110000},
+                    },
                 },
             ]
         }
@@ -110,7 +116,9 @@ def _line(words: list[tuple[str, float]], y: float = 100.0, h: float = 20.0) -> 
 
 def test_text_layer_word_positions_match_ocr_boxes(tmp_path: Path):
     """Every OCR word must land at its exact x position, with one uniform baseline per line."""
-    line = _line([("Justified", 50.0), ("text", 200.0), ("with", 320.0), ("wide", 480.0), ("gaps", 700.0)])
+    line = _line(
+        [("Justified", 50.0), ("text", 200.0), ("with", 320.0), ("wide", 480.0), ("gaps", 700.0)]
+    )
     builder = PdfBuilder(target_width_pt=800.0)
     builder.add_page(Image.new("RGB", (800, 400), "white"), [line])
     out = tmp_path / "layer.pdf"
@@ -125,7 +133,9 @@ def test_text_layer_word_positions_match_ocr_boxes(tmp_path: Path):
     assert [w[4] for w in pdf_words] == ["Justified", "text", "with", "wide", "gaps"]
     for pw, ow in zip(pdf_words, line.words):
         assert abs(pw[0] - ow.x) < 0.5
-    assert len({round(pw[3], 1) for pw in pdf_words}) == 1  # same baseline/bottom for the whole line
+    assert (
+        len({round(pw[3], 1) for pw in pdf_words}) == 1
+    )  # same baseline/bottom for the whole line
 
 
 def test_text_layer_handles_special_characters(tmp_path: Path):
@@ -140,7 +150,16 @@ def test_text_layer_handles_special_characters(tmp_path: Path):
 
 
 def test_reference_correction_fixes_spelling_but_not_positions():
-    line = _line([("Characters", 10.0), ("begin", 120.0), ("at", 200.0), ("Ist", 240.0), ("level,", 290.0), ("Who", 380.0)])
+    line = _line(
+        [
+            ("Characters", 10.0),
+            ("begin", 120.0),
+            ("at", 200.0),
+            ("Ist", 240.0),
+            ("level,", 290.0),
+            ("Who", 380.0),
+        ]
+    )
     before = [(w.x, w.y, w.w, w.h) for w in line.words]
     fixed = correct_with_reference([line], "Characters begin at 1st level, who")
     assert fixed == 2
@@ -167,18 +186,29 @@ def test_reference_correction_splits_glued_words():
 def test_offline_spell_post_fixes_ocr_errors_and_keeps_proper_nouns():
     from flip2pdf.ocr.spell_post import correct_ocr_spelling
 
-    line = _line([
-        ("Though", 10.0),
-        ("thc", 80.0),
-        ("Waterdeep", 120.0),
-        ("allies", 220.0),
-        ("ofthe", 280.0),
-        ("frec", 350.0),
-        ("world.", 410.0),
-    ])
+    line = _line(
+        [
+            ("Though", 10.0),
+            ("thc", 80.0),
+            ("Waterdeep", 120.0),
+            ("allies", 220.0),
+            ("ofthe", 280.0),
+            ("frec", 350.0),
+            ("world.", 410.0),
+        ]
+    )
     fixed = correct_ocr_spelling([line])
     assert fixed >= 3
-    assert [w.text for w in line.words] == ["Though", "the", "Waterdeep", "allies", "of", "the", "free", "world."]
+    assert [w.text for w in line.words] == [
+        "Though",
+        "the",
+        "Waterdeep",
+        "allies",
+        "of",
+        "the",
+        "free",
+        "world.",
+    ]
 
 
 def test_inspect_pdf_pages_and_total_words(tmp_path: Path):
@@ -217,7 +247,7 @@ def test_qa_compute_text_accuracy_separates_recall_from_order():
     swapped = "Right column second paragraph. Left column first paragraph."
     c2, w2, r2, o2 = _compute_text_accuracy(gt, swapped)
     assert r2 == 100.0  # All words captured
-    assert o2 < 70.0    # Reading order mismatch caught
+    assert o2 < 70.0  # Reading order mismatch caught
 
 
 def test_qa_canonical_reading_order_fixes_indesign_reverse_columns(tmp_path: Path):

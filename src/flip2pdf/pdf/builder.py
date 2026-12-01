@@ -39,7 +39,9 @@ def _pdf_string(text: str) -> tuple[str, str]:
 class PdfBuilder:
     """Builds a high-resolution PDF with an aligned invisible selectable text layer."""
 
-    def __init__(self, title: str = "", author: str = "", target_width_pt: float = 612.0, quality: int = 92) -> None:
+    def __init__(
+        self, title: str = "", author: str = "", target_width_pt: float = 612.0, quality: int = 92
+    ) -> None:
         self._doc = pymupdf.open()
         self._title = title
         self._author = author
@@ -55,7 +57,11 @@ class PdfBuilder:
     def _text_layer_ops(self, lines: list[OcrLine], scale: float, height_pt: float) -> list[str]:
         ops: list[str] = []
         for line in lines:
-            tokens = [t for t in (line.words or [OcrWord(line.text, line.x, line.y, line.w, line.h)]) if t.text.strip()]
+            tokens = [
+                t
+                for t in (line.words or [OcrWord(line.text, line.x, line.y, line.w, line.h)])
+                if t.text.strip()
+            ]
             if not tokens:
                 continue
             line_h = max(2.0, line.h * scale)
@@ -91,7 +97,9 @@ class PdfBuilder:
         scale = self._target_width_pt / float(w_px)
         height_pt = float(h_px) * scale
         page = self._doc.new_page(width=self._target_width_pt, height=height_pt)
-        page.insert_image(pymupdf.Rect(0, 0, self._target_width_pt, height_pt), stream=buf.getvalue())
+        page.insert_image(
+            pymupdf.Rect(0, 0, self._target_width_pt, height_pt), stream=buf.getvalue()
+        )
 
         ops = self._text_layer_ops(lines, scale, height_pt)
         if not ops:
@@ -103,7 +111,9 @@ class PdfBuilder:
         self._doc.update_stream(stream_xref, content.encode("ascii"))
 
         contents = page.get_contents() + [stream_xref]
-        self._doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{x} 0 R" for x in contents) + "]")
+        self._doc.xref_set_key(
+            page.xref, "Contents", "[" + " ".join(f"{x} 0 R" for x in contents) + "]"
+        )
         self._register_font(page.xref)
 
     def _register_font(self, page_xref: int) -> None:

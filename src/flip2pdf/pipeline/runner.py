@@ -51,7 +51,9 @@ def _start_producer(
     return thread
 
 
-def run_build(source: str, output_path: str | Path, config: BuildConfig | None = None) -> BuildReport:
+def run_build(
+    source: str, output_path: str | Path, config: BuildConfig | None = None
+) -> BuildReport:
     """Resolve source, stream-download pages, run OCR + XY-Cut sorting, and write PDF."""
     cfg = config or BuildConfig()
     t0 = time.perf_counter()
@@ -109,7 +111,9 @@ def run_build(source: str, output_path: str | Path, config: BuildConfig | None =
 
     producer.join(timeout=5.0)
     if len(failed_pages) == total_pages:
-        raise RuntimeError(f"All {total_pages} pages failed to download (first error: {first_error})")
+        raise RuntimeError(
+            f"All {total_pages} pages failed to download (first error: {first_error})"
+        )
     out_file = Path(output_path)
     size_mb = builder.save(out_file)
     elapsed = time.perf_counter() - t0

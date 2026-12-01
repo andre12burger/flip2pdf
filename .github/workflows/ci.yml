@@ -2,21 +2,55 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "feat/**"]
   pull_request:
 
 jobs:
-  test:
+  quality-and-tests:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install package
+      - name: Install package and dev tools
         run: pip install -e ".[dev]"
-      - name: Run tests
-        run: pytest -v
+      - name: Ruff format check
+        run: >
+          ruff format --check
+          src/flip2pdf/main.py
+          src/flip2pdf/api
+          src/flip2pdf/config
+          src/flip2pdf/domain
+          src/flip2pdf/services
+          src/flip2pdf/repositories
+          src/flip2pdf/mcp_server.py
+          tests/unit
+          tests/e2e
+      - name: Ruff lint check
+        run: >
+          ruff check
+          src/flip2pdf/main.py
+          src/flip2pdf/api
+          src/flip2pdf/config
+          src/flip2pdf/domain
+          src/flip2pdf/services
+          src/flip2pdf/repositories
+          src/flip2pdf/mcp_server.py
+          tests/unit
+          tests/e2e
+      - name: Mypy strict type check
+        run: >
+          mypy
+          src/flip2pdf/main.py
+          src/flip2pdf/api
+          src/flip2pdf/config
+          src/flip2pdf/domain
+          src/flip2pdf/services
+          src/flip2pdf/repositories
+          src/flip2pdf/mcp_server.py
+      - name: Run offline unit & regression tests
+        run: pytest -m "not e2e" -q

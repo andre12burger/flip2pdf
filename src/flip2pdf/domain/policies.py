@@ -1,0 +1,137 @@
+"""Pure domain policies for surgical stripping and Rescue Pass candidate selection."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict
+
+from flip2pdf.domain.ir import BBox, PageClass, StripMode, TextProvenance, WordNode
+
+_EDGE_PUNCT = ".,;:!?()[]{}\"'«»—–-/|"
+_SUSPICIOUS_INNER_RE = re.compile(r"[@#$~^*_=<>\\|`]")
+_CJK_PUNCT_RE = re.compile(r"[（），。；：！？【】「」]")
+_CTRL_OR_QMARK_INNER_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]\?[A-Za-zÀ-ÖØ-öø-ÿ]|\ufffd")
+
+
+class RescueReason(StrEnum):
+    """Reason why a region or token triggers Stage 3 Rescue OCR."""
+
+    UNCOVERED_GAP = "uncovered_gap"
+    LOW_CONFIDENCE = "low_confidence"
+    SUSPICIOUS_TOKEN = "suspicious_token"
+
+
+class RescueCandidate(BaseModel):
+    """Immutable descriptor of a crop requiring Stage 3 Rescue Pass OCR."""
+
+    model_config = ConfigDict(frozen=True)
+
+    reason: RescueReason
+    bbox: BBox
+    word_text: str | None = None
+    confidence: float | None = None
+
+
+def is_suspicious_token(text: str) -> bool:
+    """Detect lexical or encoding anomalies in OCR tokens lacking confidence scores.
+
+    Intended primarily for Pass 1 backends such as WinRT that return confidence=None,
+    catching fused symbols ('@sabedoria'), CJK fullwidth punctuation, or broken chars.
+    """
+    stripped = text.strip()
+    if not stripped:
+        return True
+
+    if _CJK_PUNCT_RE.search(stripped) or _CTRL_OR_QMARK_INNER_RE.search(stripped):
+        return True
+
+    # Check symbols fused with alphanumeric characters (ignoring normal word-edge punctuation)
+    core = stripped.strip(_EDGE_PUNCT)
+    if not core:
+        return False
+
+    if _SUSPICIOUS_INNER_RE.search(stripped) and any(ch.isalnum() for ch in stripped):
+        return True
+
+    # Suspicious repeated punctuation fused inside an alphanumeric word (e.g., "drag..on")
+    return bool(re.search(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}[^\w\s'’-][A-Za-zÀ-ÖØ-öø-ÿ]{2,}", core))
+
+
+def decide_strip_mode(
+    page_class: PageClass,
+    invisible_ops: int = 0,
+    visible_ops: int = 0,
+) -> StripMode:
+    """Determine the surgical text-stripping mode required for a classified page."""
+    if page_class in {
+        PageClass.VECTOR_CLEAN,
+        PageClass.OCR_HEALTHY,
+        PageClass.HYBRID_GAPS,
+        PageClass.IMAGE_ONLY,
+    }:
+        return StripMode.NONE
+
+    total_ops = invisible_ops + visible_ops
+    if total_ops > 0 and (invisible_ops / float(total_ops)) >= 0.80:
+        return StripMode.INVISIBLE_ONLY
+    return StripMode.ALL_TEXT
+
+
+def _intersection_area(a: BBox, b: BBox) -> float:
+    ix0 = max(a.x0, b.x0)
+    iy0 = max(a.y0, b.y0)
+    ix1 = min(a.x1, b.x1)
+    iy1 = min(a.y1, b.y1)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    return (ix1 - ix0) * (iy1 - iy0)
+
+
+def find_rescue_candidates(
+    dbnet_boxes: Sequence[BBox],
+    words: Sequence[WordNode],
+    ios_threshold: float = 0.35,
+    conf_threshold: float = 0.85,
+) -> tuple[RescueCandidate, ...]:
+    """Identify uncovered DBNet polygons, low-confidence words, and suspicious tokens."""
+    candidates: list[RescueCandidate] = []
+
+    for dbox in dbnet_boxes:
+        d_area = max(1.0, dbox.area)
+        overlap_sum = sum(_intersection_area(dbox, word.bbox) for word in words)
+        coverage = min(1.0, overlap_sum / d_area)
+        if coverage < ios_threshold:
+            candidates.append(
+                RescueCandidate(
+                    reason=RescueReason.UNCOVERED_GAP,
+                    bbox=dbox,
+                )
+            )
+
+    for word in words:
+        if word.provenance == TextProvenance.NATIVE_VECTOR:
+            continue
+        if word.confidence is not None:
+            if word.confidence < conf_threshold:
+                candidates.append(
+                    RescueCandidate(
+                        reason=RescueReason.LOW_CONFIDENCE,
+                        bbox=word.bbox,
+                        word_text=word.text,
+                        confidence=word.confidence,
+                    )
+                )
+        elif is_suspicious_token(word.text):
+            candidates.append(
+                RescueCandidate(
+                    reason=RescueReason.SUSPICIOUS_TOKEN,
+                    bbox=word.bbox,
+                    word_text=word.text,
+                    confidence=None,
+                )
+            )
+
+    return tuple(candidates)

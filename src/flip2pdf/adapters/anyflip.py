@@ -8,9 +8,7 @@ import httpx
 from flip2pdf.adapters.base import SourceAdapter
 from flip2pdf.models import PageAsset, SourceSpec
 
-_ANYFLIP_RE = re.compile(
-    r"https?://(?:online\.)?anyflip\.com/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)"
-)
+_ANYFLIP_RE = re.compile(r"https?://(?:online\.)?anyflip\.com/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)")
 
 
 def parse_anyflip_config(
@@ -51,7 +49,9 @@ def parse_anyflip_config(
 def fetch_book_text(base_cdn: str) -> dict[int, str]:
     """Fetch the original per-page PDF text that FlipHTML5/AnyFlip expose for in-book search (may be absent)."""
     try:
-        resp = httpx.get(f"{base_cdn.rstrip('/')}/files/search/bookText.xml", timeout=20.0, follow_redirects=True)
+        resp = httpx.get(
+            f"{base_cdn.rstrip('/')}/files/search/bookText.xml", timeout=20.0, follow_redirects=True
+        )
         if resp.status_code >= 400:
             return {}
         raw = resp.content

@@ -1,27 +1,50 @@
-"""FastMCP server exposing flip2pdf tools to AI agents."""
+"""MCP server exposing flip2pdf tools to AI agents (compatible with mcp 2.x and 1.x)."""
 
+from __future__ import annotations
+
+import importlib
 from dataclasses import asdict
 from pathlib import Path
-from mcp.server.fastmcp import FastMCP
+from typing import TYPE_CHECKING, Any
+
 from flip2pdf.adapters import resolve_source
+from flip2pdf.config.settings import Flip2PdfSettings, configure_logging
 from flip2pdf.models import BuildConfig
 from flip2pdf.pdf.qa import benchmark_against_ground_truth, generate_visual_qa_pdf
 from flip2pdf.pdf.verifier import verify_pdf
 from flip2pdf.pipeline.runner import run_build
 
-mcp = FastMCP("flip2pdf")
+if TYPE_CHECKING:
+    from mcp.server.mcpserver import MCPServer
+
+
+def _create_mcp_server(name: str) -> MCPServer:
+    try:
+        mod = importlib.import_module("mcp.server.mcpserver")
+        server: MCPServer = mod.MCPServer(name)
+        return server
+    except ImportError:  # pragma: no cover - fallback for mcp 1.x
+        mod = importlib.import_module("mcp.server.fastmcp")
+        fallback: MCPServer = mod.FastMCP(name)
+        return fallback
+
+
+configure_logging(Flip2PdfSettings().log_level)
+
+mcp: MCPServer = _create_mcp_server("flip2pdf")
 
 
 @mcp.tool()
-def inspect_source(source: str) -> dict:
-    """Inspect a URL, saved HTML, .har file, .pdf, or image folder and return adapter and page count."""
+def inspect_source(source: str) -> dict[str, Any]:
+    """Inspect a URL, saved HTML, .har file, .pdf, or image folder."""
     spec = resolve_source(source)
+    first = spec.pages[0].url or str(spec.pages[0].local_path or "<bytes>")
     return {
         "adapter": spec.adapter_name,
         "title": spec.title,
         "page_count": len(spec.pages),
         "reference_text_pages": len(spec.page_texts),
-        "sample_first_page": spec.pages[0].url or str(spec.pages[0].local_path or "<bytes>"),
+        "sample_first_page": first,
         "warnings": spec.warnings,
     }
 
@@ -34,12 +57,8 @@ def build_searchable_pdf(
     ocr_engine: str = "auto",
     ocr_lang: str = "auto",
     use_reference_text: bool = True,
-) -> dict:
-    """Build a high-resolution searchable PDF from a URL, saved HTML, .har file, or image folder.
-
-    ocr_lang: BCP-47 tag such as 'en-US' ('auto' prefers English when installed).
-    use_reference_text: fix OCR spelling with the original text exposed by flipbook CDNs (AnyFlip/FlipHTML5).
-    """
+) -> dict[str, Any]:
+    """Build a high-resolution searchable PDF from a URL, saved HTML, .har, or image folder."""
     cfg = BuildConfig(
         quality=quality,
         ocr_engine=ocr_engine,
@@ -51,15 +70,15 @@ def build_searchable_pdf(
 
 
 @mcp.tool()
-def ocr_existing_pdf(pdf_path: str, output_path: str, quality: int = 92) -> dict:
-    """Apply fast native OCR with column-aware selectable text to an existing scanned/image PDF."""
+def ocr_existing_pdf(pdf_path: str, output_path: str, quality: int = 92) -> dict[str, Any]:
+    """Apply native OCR with column-aware selectable text to an existing scanned/image PDF."""
     cfg = BuildConfig(quality=quality, ocr_engine="auto")
     report = run_build(pdf_path, Path(output_path), cfg)
     return asdict(report)
 
 
 @mcp.tool()
-def verify_pdf_quality(pdf_path: str) -> dict:
+def verify_pdf_quality(pdf_path: str) -> dict[str, Any]:
     """Verify PDF integrity, image resolution, page count, and selectable text coverage."""
     return asdict(verify_pdf(pdf_path))
 
@@ -70,8 +89,8 @@ def generate_visual_qa(
     overlay_output: str,
     pages: str | None = None,
     only_anomalies: bool = False,
-) -> dict:
-    """Generate a 'permanent Ctrl+A' Visual QA overlay PDF with green selectable-text boxes, blue reading-order badges, red missed-text alerts, and 0-100 quality scores."""
+) -> dict[str, Any]:
+    """Generate a Visual QA overlay PDF with highlights, reading-order badges, and alerts."""
     return asdict(
         generate_visual_qa_pdf(
             pdf_path,
@@ -90,8 +109,8 @@ def benchmark_ocr_against_pdf(
     ocr_engine: str = "auto",
     ocr_lang: str = "auto",
     overlay_output: str | None = None,
-) -> dict:
-    """Benchmark flip2pdf OCR + column reading-order accuracy against an official vector PDF (e.g. WotC Basic Rules)."""
+) -> dict[str, Any]:
+    """Benchmark flip2pdf OCR and reading-order accuracy against a vector PDF."""
     return asdict(
         benchmark_against_ground_truth(
             ground_truth_pdf,
@@ -105,6 +124,7 @@ def benchmark_ocr_against_pdf(
 
 
 def main() -> None:
+    """Run the flip2pdf MCP server over stdio."""
     mcp.run()
 
 

@@ -130,8 +130,11 @@ def _detect_missed_text_regions(
     """
     try:
         import cv2
-    except ImportError:
-        return 100.0 if word_rects else 0.0, []
+    except ImportError as exc:
+        raise RuntimeError(
+            "opencv-python-headless (cv2) is required for visual ink-coverage QA. "
+            "Install it with: pip install opencv-python-headless"
+        ) from exc
 
     max_dim = max(1.0, float(page.rect.width), float(page.rect.height))
     render_scale = min(render_scale, 1500.0 / max_dim)

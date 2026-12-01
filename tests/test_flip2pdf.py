@@ -197,3 +197,66 @@ def test_inspect_pdf_pages_and_total_words(tmp_path: Path):
     assert pages[0].width_px == 600
     assert pages[0].suggested_status == "Cover / Map"
     assert inspect_pdf_pages(out, anomalies_only=True) == pages
+
+
+def test_qa_parse_page_range():
+    from flip2pdf.pdf.qa import parse_page_range
+
+    assert parse_page_range(None, 4) == [0, 1, 2, 3]
+    assert parse_page_range("1,3-5", 10) == [0, 2, 3, 4]
+    assert parse_page_range("2-20", 4) == [1, 2, 3]
+
+
+def test_qa_compute_text_accuracy_separates_recall_from_order():
+    from flip2pdf.pdf.qa import _compute_text_accuracy
+
+    gt = "Left column first paragraph. Right column second paragraph."
+    c, w, r, o = _compute_text_accuracy(gt, gt)
+    assert (c, w, r, o) == (100.0, 100.0, 100.0, 100.0)
+
+    swapped = "Right column second paragraph. Left column first paragraph."
+    c2, w2, r2, o2 = _compute_text_accuracy(gt, swapped)
+    assert r2 == 100.0  # All words captured
+    assert o2 < 70.0    # Reading order mismatch caught
+
+
+def test_qa_canonical_reading_order_fixes_indesign_reverse_columns(tmp_path: Path):
+    from flip2pdf.pdf.qa import _extract_canonical_reading_order_text
+
+    pdf_path = tmp_path / "indesign_reverse.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    # Emit RIGHT column first in PDF stream, then LEFT column (like WotC InDesign PDFs)
+    page.insert_text((320, 100), "Right column line one", fontsize=12)
+    page.insert_text((320, 120), "Right column line two", fontsize=12)
+    page.insert_text((50, 100), "Left column line one", fontsize=12)
+    page.insert_text((50, 120), "Left column line two", fontsize=12)
+    doc.save(pdf_path)
+    doc.close()
+
+    doc = pymupdf.open(pdf_path)
+    canonical = _extract_canonical_reading_order_text(doc[0])
+    doc.close()
+
+    assert canonical.index("Left column line one") < canonical.index("Right column line one")
+
+
+def test_generate_visual_qa_pdf_creates_overlay(tmp_path: Path):
+    from flip2pdf.pdf.qa import generate_visual_qa_pdf
+
+    im = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(im)
+    draw.text((40, 80), "Dragon Queen Adventure", fill="black")
+
+    line = _line([("Dragon", 40.0), ("Queen", 110.0), ("Adventure", 180.0)], y=78.0, h=18.0)
+    builder = PdfBuilder(target_width_pt=600.0)
+    builder.add_page(im, [line])
+    src_pdf = tmp_path / "sample.pdf"
+    builder.save(src_pdf)
+
+    overlay_pdf = tmp_path / "sample_qa.pdf"
+    report = generate_visual_qa_pdf(src_pdf, overlay_pdf)
+    assert overlay_pdf.is_file()
+    assert report.pages_analyzed == 1
+    assert report.pages[0].words == 3
+    assert report.avg_quality_score >= 80.0

@@ -6,6 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from flip2pdf.adapters import resolve_source
 from flip2pdf.models import BuildConfig
+from flip2pdf.pdf.qa import benchmark_against_ground_truth, generate_visual_qa_pdf
 from flip2pdf.pdf.verifier import inspect_pdf_pages, verify_pdf
 from flip2pdf.pipeline.runner import run_build
 
@@ -23,10 +24,21 @@ def main(argv: list[str] | None = None) -> int:
     p_verify = sub.add_parser("verify", help="Verify PDF resolution, page count, and selectable text.")
     p_verify.add_argument("pdf_path", help="Path to the PDF file to check.")
     p_verify.add_argument("--csv", dest="csv_path", help="Optional output CSV path for per-page audit stats.")
+    p_verify.add_argument("--visual-out", dest="visual_out", help="Generate a human-inspectable 'permanent Ctrl+A' Visual QA overlay PDF.")
+    p_verify.add_argument("--pages", default=None, help="Optional 1-based page range for visual QA (e.g. '1-10,15').")
     p_verify.add_argument("--code", default="", help="Book code for CSV export (e.g. HOTDQ).")
     p_verify.add_argument("--lang", default="EN", help="Language tag for CSV export (default: EN).")
     p_verify.add_argument("--title", default="", help="Material title for CSV export.")
-    p_verify.add_argument("--anomalies-only", action="store_true", help="Export only non-OK pages to CSV.")
+    p_verify.add_argument("--anomalies-only", action="store_true", help="Export only non-OK pages to CSV/visual QA.")
+
+    p_bench = sub.add_parser("benchmark", help="Benchmark flip2pdf OCR accuracy against an official vector PDF (e.g. WotC Basic Rules).")
+    p_bench.add_argument("ground_truth_pdf", help="Path to an official vector PDF with known-perfect selectable text.")
+    p_bench.add_argument("--pages", default="1-10", help="1-based page range to test (default: 1-10).")
+    p_bench.add_argument("--dpi", type=int, default=180, help="Rasterization DPI to simulate scan/flipbook (default: 180).")
+    p_bench.add_argument("--ocr", default="auto", choices=["auto", "winrt", "rapidocr", "none"], help="OCR backend.")
+    p_bench.add_argument("--lang", default="auto", help="OCR language tag (default: auto).")
+    p_bench.add_argument("--visual-out", dest="visual_out", help="Optional Visual QA overlay PDF output path.")
+    p_bench.add_argument("--ocr-out", dest="ocr_out", help="Optional path to keep the rebuilt OCR PDF.")
 
     p_setup = sub.add_parser("setup", help="Install optional Windows OCR language pack (triggers UAC prompt).")
     p_setup.add_argument("--lang", default="en-US", help="BCP-47 language tag to install (default: en-US).")
@@ -81,6 +93,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verify":
         report = verify_pdf(args.pdf_path)
+        out_payload = asdict(report)
+        if args.visual_out:
+            qa_rep = generate_visual_qa_pdf(
+                args.pdf_path,
+                args.visual_out,
+                page_spec=args.pages,
+                only_anomalies=args.anomalies_only,
+            )
+            out_payload["visual_qa"] = asdict(qa_rep)
         if args.csv_path:
             import csv
 
@@ -93,8 +114,21 @@ def main(argv: list[str] | None = None) -> int:
                 w.writerow(["Code", "Language", "Material Title", "Page #", "Width (px)", "Chars", "Words", "OCR Lines", "Page Status", "Notes"])
                 for p in pages:
                     w.writerow([args.code, args.lang, title, p.page_num, p.width_px, p.chars, p.words, p.lines, p.suggested_status, ""])
-        print(json.dumps(asdict(report), indent=2, ensure_ascii=False))
+        print(json.dumps(out_payload, indent=2, ensure_ascii=False))
         return 0 if report.status == "OK" else 2
+
+    if args.command == "benchmark":
+        bench = benchmark_against_ground_truth(
+            args.ground_truth_pdf,
+            page_spec=args.pages,
+            dpi=args.dpi,
+            ocr_engine=args.ocr,
+            ocr_lang=args.lang,
+            overlay_output=args.visual_out,
+            ocr_pdf_output=args.ocr_out,
+        )
+        print(json.dumps(asdict(bench), indent=2, ensure_ascii=False))
+        return 0
 
     if args.command == "setup":
         from flip2pdf.ocr.winrt_ocr import install_windows_ocr_language

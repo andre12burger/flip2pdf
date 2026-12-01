@@ -13,7 +13,8 @@ Ferramenta rápida, modular e pronta para agentes (**CLI + Servidor MCP**) para 
 - **OCR rápido em memória:** usa `Windows.Media.Ocr` (`pywinrt`) direto em buffers `RGBA8` no Windows (sem arquivos temporários nem subprocessos), com seleção de idioma (`--lang en-US`, recomendável instalar o pacote OCR em inglês no Windows via PowerShell admin: `Add-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0'`) e opção `--ocr rapidocr` (modelo neural PP-OCRv4, mais preciso em scans ruidosos sem `bookText.xml`, porém mais lento em CPU) também usada como fallback em Linux/macOS.
 - **Camada de texto estilo `OCRmyPDF`:** stream PDF único por página (`BT ... ET`) com baseline e fonte uniformes por linha e escala horizontal (`Tz`) exata palavra por palavra, garantindo seleção contínua sem pular palavras; quando o CDN expõe `bookText.xml`, corrige automaticamente pequenos erros de OCR mantendo as coordenadas exatas (desative com `--no-reference-text`).
 - **Ordenação inteligente por colunas (*XY-Cut* recursivo):** mantém títulos largos no topo e lê coluna esquerda antes da direita.
-- **Verificação de qualidade (`verify`):** checa resolução mínima/média, contagem de páginas, cobertura de texto selecionável e amostra extraída.
+- **Verificação de qualidade (`verify`) e QA Visual (`--visual-out`):** checa resolução mínima/média, contagem de páginas, cobertura de texto selecionável e gera um PDF de auditoria visual ("Ctrl+A permanente" com caixas verdes nas palavras, badges azuis de ordem de leitura e alertas vermelhos para regiões sem cobertura).
+- **Benchmark contra Ground Truth (`benchmark`):** avalia a precisão real do pipeline (`Char Accuracy %`, `Word Accuracy %`, `Word Recall %` e `Reading Order %`) comparando o OCR contra PDFs vetoriais oficiais (ex.: WotC Basic Rules).
 - **Servidor MCP (`flip2pdf-mcp`):** pronto para uso por agentes autônomos.
 
 ---
@@ -54,9 +55,19 @@ flip2pdf "pagina_salva.html" -o "livro.pdf"
 flip2pdf "./paginas/" -o "livro.pdf"
 ```
 
-### 3. Testar qualidade de um PDF gerado
+### 3. Testar qualidade de um PDF gerado e gerar QA Visual
 ```bash
+# Auditoria rápida (JSON)
 flip2pdf verify "Hoard_of_the_Dragon_Queen.pdf"
+
+# Gerar PDF de QA Visual ("Ctrl+A permanente" + ordem de leitura + alertas)
+flip2pdf verify "Hoard_of_the_Dragon_Queen.pdf" --visual-out "qa_overlay.pdf" --pages 1-10
+```
+
+### 4. Rodar Benchmark contra um PDF vetorial oficial (Ground Truth)
+```bash
+# Rasteriza páginas de um PDF oficial, passa pelo pipeline completo e mede acurácia real
+flip2pdf benchmark "D&D_5e_Basic_Rules.pdf" --pages 4-8 --dpi 180 --visual-out "bench_qa.pdf"
 ```
 
 ---
@@ -83,6 +94,8 @@ Inicie manualmente com `flip2pdf-mcp`, ou adicione na configuração MCP do seu 
 | `build_searchable_pdf` | Baixa/carrega páginas em paralelo, executa OCR + XY-Cut e gera o PDF pesquisável. |
 | `ocr_existing_pdf` | Aplica OCR alinhado por colunas em um PDF escaneado/só-imagem existente. |
 | `verify_pdf_quality` | Audita integridade, resolução das imagens e cobertura de texto selecionável do PDF. |
+| `generate_visual_qa` | Gera PDF de auditoria visual ("Ctrl+A permanente", ordem de leitura e nota 0–100 por página). |
+| `benchmark_ocr_against_pdf` | Mede acurácia real (`Char`, `Word`, `Recall`, `Reading Order`) contra um PDF vetorial oficial. |
 
 ---
 

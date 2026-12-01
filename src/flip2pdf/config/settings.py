@@ -28,6 +28,10 @@ class Flip2PdfSettings(BaseSettings):
     rescue_confidence_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     clean_word_ratio_threshold: float = Field(default=95.0, ge=0.0, le=100.0)
     min_crop_height_px: int = Field(default=56, ge=32, le=256)
+    queue_maxsize: int = Field(default=8, ge=1, le=64)
+    ocr_concurrency: int = Field(default=1, ge=1, le=8)
+    fetch_concurrency: int = Field(default=6, ge=1, le=32)
+    max_image_dpi: int = Field(default=300, ge=72, le=1200)
     glossary_path: Path | None = None
     cache_dir: Path = Path(".flip2pdf_cache")
     log_level: str = "INFO"

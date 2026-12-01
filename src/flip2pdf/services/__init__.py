@@ -3,6 +3,16 @@
 from flip2pdf.services.cascade_ocr import CascadeOcrResult, CascadeOcrService
 from flip2pdf.services.layout_ordering import order_lines_xy_cut, order_regions_and_lines
 from flip2pdf.services.page_classifier import PageTextSignals, classify_page
+from flip2pdf.services.pdf_repair_service import (
+    PageRepairSummary,
+    PdfRepairService,
+    RepairReport,
+    estimate_corrupted_glyph_ratio,
+)
+from flip2pdf.services.pipeline_orchestrator import (
+    PipelineResult,
+    StreamingPipelineOrchestrator,
+)
 from flip2pdf.services.qa_inspector import (
     compute_clean_word_ratio,
     evaluate_page_metrics,
@@ -22,12 +32,18 @@ from flip2pdf.services.text_postprocessor import (
 __all__ = [
     "CascadeOcrResult",
     "CascadeOcrService",
+    "PageRepairSummary",
     "PageTextSignals",
+    "PdfRepairService",
+    "PipelineResult",
+    "RepairReport",
+    "StreamingPipelineOrchestrator",
     "align_region_with_reference",
     "classify_page",
     "compute_clean_word_ratio",
     "compute_dbnet_box_recall",
     "compute_ios_matrix",
+    "estimate_corrupted_glyph_ratio",
     "evaluate_page_metrics",
     "generate_provenance_qa_overlay",
     "load_glossary",

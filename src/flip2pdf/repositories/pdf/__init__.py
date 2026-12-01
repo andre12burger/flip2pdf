@@ -5,6 +5,7 @@ from flip2pdf.repositories.pdf.glyphless_font import (
     SharedGlyphlessFontBuilder,
     build_minimal_glyphless_ttf,
 )
+from flip2pdf.repositories.pdf.optimizer import OptimizeOptions, OptimizeReport, PdfOptimizer
 from flip2pdf.repositories.pdf.surgical_emitter import SurgicalPdfEmitter, vis_to_raw_tm
 from flip2pdf.repositories.pdf.text_stripper import (
     StripResult,
@@ -15,6 +16,9 @@ from flip2pdf.repositories.pdf.text_stripper import (
 
 __all__ = [
     "GLYPHLESS_FONT_RESOURCE_NAME",
+    "OptimizeOptions",
+    "OptimizeReport",
+    "PdfOptimizer",
     "SharedGlyphlessFontBuilder",
     "StripResult",
     "SurgicalPdfEmitter",

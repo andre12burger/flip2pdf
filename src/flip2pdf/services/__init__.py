@@ -1,5 +1,10 @@
 """Pure domain services for page classification, IoS spatial merging, cascade OCR, and QA."""
 
+from flip2pdf.services.batch_worker import (
+    BatchOptions,
+    BatchWorkerService,
+    PdfRepairProtocol,
+)
 from flip2pdf.services.cascade_ocr import CascadeOcrResult, CascadeOcrService
 from flip2pdf.services.export_service import ExportFormat, ExportReport, ExportService
 from flip2pdf.services.layout_ordering import order_lines_xy_cut, order_regions_and_lines
@@ -33,6 +38,8 @@ from flip2pdf.services.text_postprocessor import (
 )
 
 __all__ = [
+    "BatchOptions",
+    "BatchWorkerService",
     "CascadeOcrResult",
     "CascadeOcrService",
     "ExportFormat",
@@ -40,6 +47,7 @@ __all__ = [
     "ExportService",
     "PageRepairSummary",
     "PageTextSignals",
+    "PdfRepairProtocol",
     "PdfRepairService",
     "PipelineResult",
     "RepairReport",

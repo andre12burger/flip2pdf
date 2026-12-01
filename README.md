@@ -1,6 +1,8 @@
 # flip2pdf v2
 
-**Canonical Document IR PDF Repair Engine, Lossless Optimizer, Flipbook Streamer, Structured Multi-Format Exporter (`JSON`, `Markdown`, `HTML`, `XML`), and MCP v2 Server.**
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/andre12burger/flip2pdf/blob/main/notebooks/colab_batch_worker.ipynb)
+
+**Canonical Document IR PDF Repair Engine, Lossless Optimizer, Flipbook Streamer, Structured Multi-Format Exporter (`JSON`, `Markdown`, `HTML`, `XML`), Resumable Batch Worker, and MCP v2 Server.**
 
 `flip2pdf` turns scanned PDFs, broken-CMap PDFs, hybrid vector/image PDFs, flipbook CDNs, saved HTML, HAR captures, and image folders into:
 1. **Impeccable searchable PDFs** using a shared minimal Unicode Type0 `GlyphlessFont` (`3 Tr`), lossless XObject preservation, and surgical page-by-page repair.
@@ -37,8 +39,16 @@ pip install -e ".[ocr-fallback]"
 On Windows with an AMD/NVIDIA/Intel GPU, add DirectML acceleration without requiring a CUDA Toolkit:
 
 ```bash
-pip install -e ".[ocr-fallback,directml]"
+pip install -e ".[ocr-fallback,gpu-dml]"
 ```
+
+On Linux or Google Colab with an NVIDIA CUDA GPU:
+
+```bash
+pip install -e ".[colab]"
+```
+
+(`select_onnx_providers()` prioritizes `CUDAExecutionProvider` > `DmlExecutionProvider` > `CPUExecutionProvider`, configurable via `FLIP2PDF_DEVICE=auto|cuda|dml|cpu`.)
 
 ---
 
@@ -57,8 +67,12 @@ flip2pdf fetch "https://anyflip.com/<user>/<book>/" -o "book.pdf" --lang pt-BR -
 # Export a saved .ir.json (or PDF) to JSON, Markdown, HTML, and XML + cropped figure PNGs
 flip2pdf export "book.ir.json" -o "./exported/" --formats json,markdown,html,xml --extract-assets --pdf-source "book.pdf"
 
+# Resumable SSD-staged batch repair (local or Google Colab CUDA worker)
+flip2pdf batch-run --input-dir "./raw_pdfs" --output-dir "./repaired" --staging-dir "/content/work" --optimize --compress-ir
+
 # Start MCP v2 stdio server
 flip2pdf mcp
+```
 ```
 
 ---
@@ -93,6 +107,7 @@ Compatible with both `mcp 2.x` (`MCPServer`) and `mcp 1.x` (`FastMCP`), emitting
 
 ---
 
-## Development & Architecture
+## Development, Colab Worker & Architecture
 
-See [docs/architecture.md](docs/architecture.md) for the Clean Architecture boundaries, `DocumentIR` schema, and quality verification gates (`ruff`, `mypy --strict`, `pytest`).
+- [docs/architecture.md](docs/architecture.md) — Clean Architecture boundaries, `DocumentIR` schema, and quality gates (`ruff`, `mypy --strict`, `pytest`).
+- [docs/colab-worker.md](docs/colab-worker.md) — Ephemeral Google Colab Pro (`CUDA`) batch worker pattern, SSD staging, atomic `manifest.json` resume, and [notebooks/colab_batch_worker.ipynb](notebooks/colab_batch_worker.ipynb).

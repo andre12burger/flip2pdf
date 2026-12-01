@@ -23,6 +23,7 @@ class Flip2PdfSettings(BaseSettings):
 
     ocr_provider: Literal["auto", "winrt", "rapidocr", "latin_onnx"] = "auto"
     layout_backend: Literal["auto", "rapid_layout", "heuristic"] = "auto"
+    device: Literal["auto", "cuda", "dml", "cpu"] = "auto"
     use_directml: bool = True
     rescue_ios_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
     rescue_confidence_threshold: float = Field(default=0.85, ge=0.0, le=1.0)

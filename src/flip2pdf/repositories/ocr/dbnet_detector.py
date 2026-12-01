@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 
 from flip2pdf.domain.exceptions import OcrBackendError
 from flip2pdf.domain.ir import BBox
-from flip2pdf.repositories.ocr.onnx_runtime import is_directml_available
+from flip2pdf.repositories.ocr.onnx_runtime import DevicePreference, resolve_rapid_engine_flags
 
 
 def is_dark_background(
@@ -34,21 +34,31 @@ def is_dark_background(
 class DbNetTextDetector:
     """Lazy-loaded ONNX DBNet text detector implementing the TextDetector Protocol."""
 
-    def __init__(self, use_directml: bool = True, limit_side_len: int = 960) -> None:
+    def __init__(
+        self,
+        use_directml: bool = True,
+        limit_side_len: int = 960,
+        device: DevicePreference = "auto",
+    ) -> None:
         self._use_directml = use_directml
         self._limit_side_len = limit_side_len
+        self._device: DevicePreference = device
         self._engine: Any = None
 
     def _get_engine(self) -> Any:
         if self._engine is not None:
             return self._engine
-        dml = self._use_directml and is_directml_available()
+        use_cuda, use_dml = resolve_rapid_engine_flags(
+            device=self._device,
+            use_directml=self._use_directml,
+        )
         try:
             from rapidocr import ModelType, OCRVersion, RapidOCR
 
             self._engine = RapidOCR(
                 params={
-                    "EngineConfig.onnxruntime.use_dml": dml,
+                    "EngineConfig.onnxruntime.use_cuda": use_cuda,
+                    "EngineConfig.onnxruntime.use_dml": use_dml,
                     "Det.ocr_version": OCRVersion.PPOCRV4,
                     "Det.model_type": ModelType.MOBILE,
                     "Det.limit_side_len": self._limit_side_len,
@@ -64,7 +74,7 @@ class DbNetTextDetector:
         try:
             from rapidocr_onnxruntime import RapidOCR as RapidLegacy
 
-            self._engine = RapidLegacy(det_use_dml=dml)
+            self._engine = RapidLegacy(det_use_cuda=use_cuda, det_use_dml=use_dml)
             return self._engine
         except Exception as exc:
             raise OcrBackendError(f"Failed to initialize DBNet text detector: {exc}") from exc

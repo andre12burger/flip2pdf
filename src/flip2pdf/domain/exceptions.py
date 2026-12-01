@@ -27,3 +27,7 @@ class SourceAdapterError(Flip2PdfError):
 
 class ExportError(Flip2PdfError):
     """Raised when serializing or exporting a DocumentIR artifact fails."""
+
+
+class BatchWorkerError(Flip2PdfError):
+    """Raised when batch queue validation, staging, or manifest handling fails."""

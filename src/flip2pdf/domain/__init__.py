@@ -1,6 +1,19 @@
 """Pure domain models, policies, and exceptions for flip2pdf v2."""
 
+from flip2pdf.domain.batch import (
+    BatchItemStatus,
+    BatchManifest,
+    BatchManifestEntry,
+    BatchQueueItem,
+    BatchRunSummary,
+    atomic_write_bytes,
+    load_batch_queue,
+    load_manifest,
+    save_manifest_atomic,
+    validate_relative_batch_path,
+)
 from flip2pdf.domain.exceptions import (
+    BatchWorkerError,
     BrokenCMapError,
     ExportError,
     Flip2PdfError,
@@ -34,6 +47,12 @@ from flip2pdf.domain.policies import (
 
 __all__ = [
     "BBox",
+    "BatchItemStatus",
+    "BatchManifest",
+    "BatchManifestEntry",
+    "BatchQueueItem",
+    "BatchRunSummary",
+    "BatchWorkerError",
     "BrokenCMapError",
     "DocumentIR",
     "ExportError",
@@ -53,9 +72,14 @@ __all__ = [
     "StripMode",
     "TextProvenance",
     "WordNode",
+    "atomic_write_bytes",
     "decide_strip_mode",
     "find_rescue_candidates",
     "is_suspicious_token",
+    "load_batch_queue",
     "load_document_ir",
+    "load_manifest",
     "save_document_ir",
+    "save_manifest_atomic",
+    "validate_relative_batch_path",
 ]

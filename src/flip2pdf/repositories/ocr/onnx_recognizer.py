@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from flip2pdf.domain.exceptions import OcrBackendError
 from flip2pdf.domain.ir import BBox, LineNode, TextProvenance, WordNode
 from flip2pdf.repositories.ocr.crop_preprocessor import PreprocessedCrop
-from flip2pdf.repositories.ocr.onnx_runtime import is_directml_available
+from flip2pdf.repositories.ocr.onnx_runtime import DevicePreference, resolve_rapid_engine_flags
 
 
 def _poly_to_bbox(poly: Any) -> BBox:
@@ -63,8 +63,13 @@ class OnnxLatinTextRecognizer:
     Never uses Chinese ch_PP-OCRv4_rec for Latin scripts.
     """
 
-    def __init__(self, use_directml: bool = True) -> None:
+    def __init__(
+        self,
+        use_directml: bool = True,
+        device: DevicePreference = "auto",
+    ) -> None:
         self._use_directml = use_directml
+        self._device: DevicePreference = device
         self._engines: dict[str, Any] = {}
 
     @staticmethod
@@ -79,14 +84,18 @@ class OnnxLatinTextRecognizer:
         if cached is not None:
             return cached
 
-        dml = self._use_directml and is_directml_available()
+        use_cuda, use_dml = resolve_rapid_engine_flags(
+            device=self._device,
+            use_directml=self._use_directml,
+        )
         try:
             from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
             rec_lang = LangRec.LATIN if lang_family == "latin" else LangRec.EN
             engine = RapidOCR(
                 params={
-                    "EngineConfig.onnxruntime.use_dml": dml,
+                    "EngineConfig.onnxruntime.use_cuda": use_cuda,
+                    "EngineConfig.onnxruntime.use_dml": use_dml,
                     "Det.ocr_version": OCRVersion.PPOCRV4,
                     "Det.model_type": ModelType.MOBILE,
                     "Rec.ocr_version": OCRVersion.PPOCRV5,

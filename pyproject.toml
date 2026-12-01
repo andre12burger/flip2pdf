@@ -44,6 +44,9 @@ ocr = ["rapidocr>=3.0", "rapidocr-onnxruntime>=1.2"]
 layout = ["rapid-layout>=1.0"]
 ocr-fallback = ["rapidocr>=3.0", "rapidocr-onnxruntime>=1.2", "rapid-layout>=1.0"]
 directml = ["onnxruntime-directml>=1.20; sys_platform == 'win32'"]
+gpu-cuda = ["onnxruntime-gpu>=1.18"]
+gpu-dml = ["onnxruntime-directml>=1.18; sys_platform == 'win32'"]
+colab = ["onnxruntime-gpu>=1.18", "rapidocr>=3.0", "rapid-layout>=1.0"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pymupdf
 
 from flip2pdf.main import build_container, fetch_and_build_searchable_pdf
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions
+from flip2pdf.services.batch_worker import BatchOptions
 from flip2pdf.services.text_postprocessor import load_glossary
 
 
@@ -76,6 +78,73 @@ def _build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--no-reflow", action="store_true", help="Disable paragraph reflow.")
     p_export.add_argument("--pdf-source", default="", help="Optional source PDF for asset crops.")
     p_export.add_argument("--lang", default="en", help="Language hint when input is a raw PDF.")
+
+    p_batch = sub.add_parser(
+        "batch-run",
+        help="Run a resumable SSD-staged batch repair/OCR/export job (local or Colab GPU).",
+    )
+    p_batch.add_argument("--input-dir", required=True, help="Root directory containing input PDFs.")
+    p_batch.add_argument(
+        "--output-dir", required=True, help="Destination root directory for repaired PDFs and IR."
+    )
+    p_batch.add_argument(
+        "--staging-dir",
+        default="",
+        help="Local SSD staging directory (defaults to system temp / flip2pdf_work).",
+    )
+    p_batch.add_argument(
+        "--manifest",
+        default="",
+        help="Path to resumable manifest.json (defaults to <output-dir>/manifest.json).",
+    )
+    p_batch.add_argument(
+        "--queue",
+        default="",
+        help="Optional batch queue JSON file listing relative_path targets.",
+    )
+    p_batch.add_argument("--lang", default="en", help="Default language hint (en, pt-BR).")
+    p_batch.add_argument("--optimize", action="store_true", help="Run lossless PDF optimizer.")
+    p_batch.add_argument("--generate-toc", action="store_true", help="Build TOC if absent.")
+    p_batch.add_argument(
+        "--compress-images",
+        action="store_true",
+        help="Opt-in recompression for oversized/uncompressed bitmaps.",
+    )
+    p_batch.add_argument("--no-deep-check", action="store_true", help="Skip DBNet recall pass.")
+    p_batch.add_argument("--no-save-ir", action="store_true", help="Skip saving .ir.json output.")
+    p_batch.add_argument(
+        "--compress-ir",
+        action="store_true",
+        help="Write gzip-compressed .ir.json.gz artifacts instead of plain .ir.json.",
+    )
+    p_batch.add_argument(
+        "--export-formats",
+        default="",
+        help="Optional comma-separated export formats: json,markdown,html,xml.",
+    )
+    p_batch.add_argument(
+        "--extract-assets",
+        action="store_true",
+        help="Extract FIGURE crops when --export-formats is enabled.",
+    )
+    p_batch.add_argument("--no-reflow", action="store_true", help="Disable paragraph reflow.")
+    p_batch.add_argument("--glossary", default="", help="Optional protected-terms glossary path.")
+    p_batch.add_argument(
+        "--max-files",
+        type=int,
+        default=0,
+        help="Maximum pending PDFs to process in this run (0 = unlimited).",
+    )
+    p_batch.add_argument(
+        "--force",
+        action="store_true",
+        help="Reprocess PDFs even if already marked done with matching SHA-256.",
+    )
+    p_batch.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List pending vs skipped items without running OCR or writing outputs.",
+    )
 
     sub.add_parser("mcp", help="Run flip2pdf MCP v2 server over stdio.")
     return parser
@@ -157,6 +226,44 @@ async def _run_async(args: argparse.Namespace) -> int:
             language=args.lang,
         )
         print(json.dumps(exp_rep.model_dump(), indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "batch-run":
+        input_dir = Path(args.input_dir)
+        output_dir = Path(args.output_dir)
+        staging_dir = (
+            Path(args.staging_dir)
+            if args.staging_dir
+            else Path(tempfile.gettempdir()) / "flip2pdf_work"
+        )
+        manifest_path = Path(args.manifest) if args.manifest else output_dir / "manifest.json"
+        queue_path = Path(args.queue) if args.queue else None
+        glossary_path = Path(args.glossary) if args.glossary else container.settings.glossary_path
+        glossary = load_glossary(glossary_path)
+        exp_formats = tuple(f.strip() for f in args.export_formats.split(",") if f.strip())
+        batch_opts = BatchOptions(
+            input_dir=input_dir,
+            output_dir=output_dir,
+            staging_dir=staging_dir,
+            manifest_path=manifest_path,
+            queue_path=queue_path,
+            language=args.lang,
+            optimize=bool(args.optimize),
+            generate_toc=bool(args.generate_toc),
+            compress_images=bool(args.compress_images),
+            deep_check=not args.no_deep_check,
+            save_ir=not args.no_save_ir,
+            compress_ir=bool(args.compress_ir),
+            export_formats=exp_formats,
+            extract_assets=bool(args.extract_assets),
+            reflow=not args.no_reflow,
+            max_files=int(args.max_files),
+            force=bool(args.force),
+            dry_run=bool(args.dry_run),
+            glossary=glossary,
+        )
+        summary = await container.batch_worker.run(batch_opts)
+        print(json.dumps(summary.model_dump(), indent=2, ensure_ascii=False))
         return 0
 
     return 0

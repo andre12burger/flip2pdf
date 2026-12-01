@@ -42,6 +42,7 @@ from flip2pdf.repositories.ocr.winrt_recognizer import WinRtTextRecognizer
 from flip2pdf.repositories.pdf.asset_extractor import AssetExtractor
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions, PdfOptimizer
 from flip2pdf.repositories.pdf.surgical_emitter import SurgicalPdfEmitter
+from flip2pdf.services.batch_worker import BatchWorkerService
 from flip2pdf.services.cascade_ocr import CascadeOcrService
 from flip2pdf.services.export_service import ExportService
 from flip2pdf.services.pdf_repair_service import PdfRepairService
@@ -63,6 +64,7 @@ class AppContainer:
     optimizer: PdfOptimizer
     repair_service: PdfRepairService
     export_service: ExportService
+    batch_worker: BatchWorkerService
     http_fetcher: ResilientHttpFetcher
 
 
@@ -71,13 +73,17 @@ def build_container(settings: Flip2PdfSettings | None = None) -> AppContainer:
     cfg = settings or Flip2PdfSettings()
     configure_logging(cfg.log_level)
 
-    detector = DbNetTextDetector(use_directml=cfg.use_directml)
+    detector = DbNetTextDetector(use_directml=cfg.use_directml, device=cfg.device)
     layout_analyzer: LayoutAnalyzer = (
         HeuristicLayoutAnalyzer()
         if cfg.layout_backend == "heuristic"
-        else RapidLayoutAnalyzer(use_directml=cfg.use_directml, fallback_on_error=True)
+        else RapidLayoutAnalyzer(
+            use_directml=cfg.use_directml,
+            fallback_on_error=True,
+            device=cfg.device,
+        )
     )
-    onnx_rec = OnnxLatinTextRecognizer(use_directml=cfg.use_directml)
+    onnx_rec = OnnxLatinTextRecognizer(use_directml=cfg.use_directml, device=cfg.device)
 
     if cfg.ocr_provider == "winrt" and sys.platform == "win32":
         primary_rec: TextRecognizer = WinRtTextRecognizer()
@@ -106,6 +112,10 @@ def build_container(settings: Flip2PdfSettings | None = None) -> AppContainer:
         asset_extractor=AssetExtractor(),
         repair_service=repair_service,
     )
+    batch_worker = BatchWorkerService(
+        repair_service=repair_service,
+        export_service=export_service,
+    )
     http_fetcher = ResilientHttpFetcher()
 
     return AppContainer(
@@ -119,6 +129,7 @@ def build_container(settings: Flip2PdfSettings | None = None) -> AppContainer:
         optimizer=optimizer,
         repair_service=repair_service,
         export_service=export_service,
+        batch_worker=batch_worker,
         http_fetcher=http_fetcher,
     )
 

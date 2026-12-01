@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 
 from flip2pdf.domain.exceptions import OcrBackendError
 from flip2pdf.domain.ir import BBox, LayoutRegion, RegionKind
-from flip2pdf.repositories.ocr.onnx_runtime import is_directml_available
+from flip2pdf.repositories.ocr.onnx_runtime import DevicePreference, resolve_rapid_engine_flags
 
 logger = structlog.get_logger(__name__)
 
@@ -73,23 +73,28 @@ class RapidLayoutAnalyzer:
         use_directml: bool = True,
         conf_thresh: float = 0.45,
         fallback_on_error: bool = True,
+        device: DevicePreference = "auto",
     ) -> None:
         self._use_directml = use_directml
         self._conf_thresh = conf_thresh
         self._fallback_on_error = fallback_on_error
+        self._device: DevicePreference = device
         self._engine: Any = None
         self._fallback = HeuristicLayoutAnalyzer()
 
     def _get_engine(self) -> Any:
         if self._engine is not None:
             return self._engine
-        dml = self._use_directml and is_directml_available()
+        use_cuda, use_dml = resolve_rapid_engine_flags(
+            device=self._device,
+            use_directml=self._use_directml,
+        )
         from rapid_layout import ModelType, RapidLayout
         from rapid_layout.utils.typings import RapidLayoutInput
 
         cfg = RapidLayoutInput(
             model_type=ModelType.PP_DOC_LAYOUTV2,
-            engine_cfg={"use_dml": dml},
+            engine_cfg={"use_cuda": use_cuda, "use_dml": use_dml},
             conf_thresh=self._conf_thresh,
         )
         self._engine = RapidLayout(cfg=cfg)

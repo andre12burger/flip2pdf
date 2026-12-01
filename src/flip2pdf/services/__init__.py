@@ -1,6 +1,7 @@
 """Pure domain services for page classification, IoS spatial merging, cascade OCR, and QA."""
 
 from flip2pdf.services.cascade_ocr import CascadeOcrResult, CascadeOcrService
+from flip2pdf.services.export_service import ExportFormat, ExportReport, ExportService
 from flip2pdf.services.layout_ordering import order_lines_xy_cut, order_regions_and_lines
 from flip2pdf.services.page_classifier import PageTextSignals, classify_page
 from flip2pdf.services.pdf_repair_service import (
@@ -23,6 +24,8 @@ from flip2pdf.services.spatial_merger import (
     compute_ios_matrix,
     merge_words_by_provenance,
 )
+from flip2pdf.services.table_reconstructor import enrich_document_tables, reconstruct_table_cells
+from flip2pdf.services.text_flow import reflow_region_paragraphs
 from flip2pdf.services.text_postprocessor import (
     align_region_with_reference,
     load_glossary,
@@ -32,6 +35,9 @@ from flip2pdf.services.text_postprocessor import (
 __all__ = [
     "CascadeOcrResult",
     "CascadeOcrService",
+    "ExportFormat",
+    "ExportReport",
+    "ExportService",
     "PageRepairSummary",
     "PageTextSignals",
     "PdfRepairService",
@@ -43,6 +49,7 @@ __all__ = [
     "compute_clean_word_ratio",
     "compute_dbnet_box_recall",
     "compute_ios_matrix",
+    "enrich_document_tables",
     "estimate_corrupted_glyph_ratio",
     "evaluate_page_metrics",
     "generate_provenance_qa_overlay",
@@ -51,4 +58,6 @@ __all__ = [
     "order_lines_xy_cut",
     "order_regions_and_lines",
     "postprocess_spelling",
+    "reconstruct_table_cells",
+    "reflow_region_paragraphs",
 ]

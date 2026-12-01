@@ -32,16 +32,18 @@ def _match_case(original: str, replacement: str) -> str:
     return replacement
 
 
-def _try_split_glued(word_obj: OcrWord, core: str, prefix: str, suffix: str, sym: SymSpell) -> list[OcrWord] | None:
+def _try_split_glued(
+    word_obj: OcrWord, core: str, prefix: str, suffix: str, sym: SymSpell
+) -> list[OcrWord] | None:
     low = core.lower()
     if len(low) < 4 or low in sym.words:
         return None
     for head in _GLUED_PREPOSITIONS:
         if low.startswith(head) and len(low) - len(head) >= 2:
-            tail = low[len(head):]
+            tail = low[len(head) :]
             if tail in sym.words and sym.words[tail] >= 100_000:
-                first_txt = _match_case(core[:len(head)], head)
-                second_txt = _match_case(core[len(head):], tail)
+                first_txt = _match_case(core[: len(head)], head)
+                second_txt = _match_case(core[len(head) :], tail)
                 ratio = len(head) / float(len(low))
                 w1 = max(1.0, word_obj.w * ratio)
                 w2 = max(1.0, word_obj.w - w1)

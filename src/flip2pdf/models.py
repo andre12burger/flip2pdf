@@ -25,7 +25,9 @@ class SourceSpec:
     pages: list[PageAsset]
     author: str = ""
     warnings: list[str] = field(default_factory=list)
-    page_texts: dict[int, str] = field(default_factory=dict)  # Optional original text per page (1-based)
+    page_texts: dict[int, str] = field(
+        default_factory=dict
+    )  # Optional original text per page (1-based)
 
 
 @dataclass(slots=True)

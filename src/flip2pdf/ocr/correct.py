@@ -28,7 +28,9 @@ def _safe_swap(ocr_norm: str, ref_norm: str, min_ratio: float) -> bool:
     return difflib.SequenceMatcher(None, ocr_norm, ref_norm).ratio() >= min_ratio
 
 
-def correct_with_reference(lines: list[OcrLine], reference_text: str, min_ratio: float = 0.6) -> int:
+def correct_with_reference(
+    lines: list[OcrLine], reference_text: str, min_ratio: float = 0.6
+) -> int:
     """Fix OCR word texts in-place using reference_text. Returns the number of corrected words."""
     ref_tokens = [_clean_ref(t) for t in reference_text.split() if _norm(t)]
     words = [w for ln in lines for w in ln.words if _norm(w.text)]

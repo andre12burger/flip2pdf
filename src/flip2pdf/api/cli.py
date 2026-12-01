@@ -57,6 +57,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--generate-toc", action="store_true", help="Build TOC if absent.")
     p_fetch.add_argument("--save-ir", default="", help="Optional DocumentIR .ir.json path.")
 
+    p_export = sub.add_parser(
+        "export",
+        help="Export a .ir.json or PDF to JSON, Markdown, HTML5, and/or XML.",
+    )
+    p_export.add_argument("input_path", help="Input .ir.json or .pdf file.")
+    p_export.add_argument("-o", "--output-dir", required=True, help="Target export directory.")
+    p_export.add_argument(
+        "--formats",
+        default="json,markdown",
+        help="Comma-separated formats: json,markdown,html,xml.",
+    )
+    p_export.add_argument(
+        "--extract-assets",
+        action="store_true",
+        help="Crop FIGURE regions into <output-dir>/assets/ PNGs.",
+    )
+    p_export.add_argument("--no-reflow", action="store_true", help="Disable paragraph reflow.")
+    p_export.add_argument("--pdf-source", default="", help="Optional source PDF for asset crops.")
+    p_export.add_argument("--lang", default="en", help="Language hint when input is a raw PDF.")
+
     sub.add_parser("mcp", help="Run flip2pdf MCP v2 server over stdio.")
     return parser
 
@@ -122,6 +142,21 @@ async def _run_async(args: argparse.Namespace) -> int:
             save_ir_path=save_ir,
         )
         print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "export":
+        fmt_list = [f.strip() for f in args.formats.split(",") if f.strip()]
+        pdf_src = Path(args.pdf_source) if args.pdf_source else None
+        exp_rep = await container.export_service.export_from_path(
+            input_path=Path(args.input_path),
+            output_dir=Path(args.output_dir),
+            formats=fmt_list,
+            extract_assets=bool(args.extract_assets),
+            pdf_source=pdf_src,
+            reflow=not args.no_reflow,
+            language=args.lang,
+        )
+        print(json.dumps(exp_rep.model_dump(), indent=2, ensure_ascii=False))
         return 0
 
     return 0

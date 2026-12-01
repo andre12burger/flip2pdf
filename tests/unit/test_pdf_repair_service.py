@@ -242,7 +242,12 @@ async def test_pdf_repair_service_handles_vector_healthy_broken_and_image_only(
     assert rep.pages_repaired == 2
     assert rep.images_lossless is True
     assert rep.question_marks_after == 0
-    assert ir_out.is_file() and len(load_document_ir(ir_out).pages) == 4
+    loaded_ir = load_document_ir(ir_out)
+    assert len(loaded_ir.pages) == 4
+    p0_text = " ".join(ln.text for reg in loaded_ir.pages[0].regions for ln in reg.lines)
+    p1_text = " ".join(ln.text for reg in loaded_ir.pages[1].regions for ln in reg.lines)
+    assert loaded_ir.pages[0].regions and "Official Vector Book" in p0_text
+    assert loaded_ir.pages[1].regions and "Healthy Hidden Layer" in p1_text
 
     chk = pymupdf.open(dst)
     assert chk[0].get_text("text").strip() == "Official Vector Book"

@@ -43,4 +43,5 @@ def test_mcp_v2_stdio_handshake_lists_tools_with_zero_stdout_noise() -> None:
         "flip2pdf_inspect_pdf",
         "flip2pdf_repair_pdf",
         "flip2pdf_fetch_flipbook",
+        "flip2pdf_export_document",
     }.issubset(tool_names)

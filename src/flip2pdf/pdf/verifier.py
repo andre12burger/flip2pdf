@@ -129,7 +129,9 @@ def verify_pdf(pdf_path: str | Path) -> VerifyReport:
     if image_widths and min_w < 800:
         warnings.append(f"Low-resolution image detected (min width: {min_w}px).")
     if page_count > 0 and len(empty_text_pages) > page_count * 0.5:
-        warnings.append(f"More than 50% of pages have no text ({len(empty_text_pages)}/{page_count}).")
+        warnings.append(
+            f"More than 50% of pages have no text ({len(empty_text_pages)}/{page_count})."
+        )
 
     return VerifyReport(
         pdf_path=str(path.resolve()),

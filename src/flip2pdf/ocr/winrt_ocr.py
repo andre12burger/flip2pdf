@@ -56,7 +56,9 @@ class WinRtOcrBackend(OcrBackend):
                 return OcrEngine.try_create_from_language(Language(match))
         return OcrEngine.try_create_from_user_profile_languages()
 
-    async def _recognize_async(self, rgba_bytes: bytes, w: int, h: int, inv_scale: float) -> list[OcrLine]:
+    async def _recognize_async(
+        self, rgba_bytes: bytes, w: int, h: int, inv_scale: float
+    ) -> list[OcrLine]:
         writer = self._DataWriter()
         writer.write_bytes(rgba_bytes)
         ibuf = writer.detach_buffer()
@@ -161,10 +163,19 @@ def install_windows_ocr_language(lang: str = "en-US") -> dict:
         f"Start-Process powershell -Verb RunAs -Wait -ArgumentList "
         f"@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '{script_path}')"
     )
-    proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_cmd],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     updated = [l.language_tag for l in OcrEngine.available_recognizer_languages]
     ok = any(t.lower() == lang.lower() for t in updated)
-    log_text = log_path.read_text(encoding="utf-8-sig", errors="ignore").strip() if log_path.is_file() else ""
+    log_text = (
+        log_path.read_text(encoding="utf-8-sig", errors="ignore").strip()
+        if log_path.is_file()
+        else ""
+    )
     if not log_text and proc.stderr:
         log_text = proc.stderr.strip()
     return {

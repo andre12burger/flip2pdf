@@ -93,6 +93,27 @@ def _render_page_rgb(page: Any, dpi: int = 180) -> NDArray[np.uint8]:
         return np.array(img.convert("RGB"), dtype=np.uint8)
 
 
+def _raw_words_to_nodes(
+    raw_words: Sequence[tuple[Any, ...]],
+    provenance: TextProvenance,
+) -> tuple[WordNode, ...]:
+    """Convert PyMuPDF word tuples (x0, y0, x1, y1, text, ...) into WordNodes."""
+    return tuple(
+        WordNode(
+            text=str(w[4]).strip(),
+            bbox=BBox(
+                x0=float(w[0]),
+                y0=float(w[1]),
+                x1=float(w[2]),
+                y1=float(w[3]),
+            ),
+            provenance=provenance,
+        )
+        for w in raw_words
+        if str(w[4]).strip()
+    )
+
+
 class PdfRepairService:
     """Classifies each PDF page and repairs only what is broken or uncovered, losslessly."""
 
@@ -163,6 +184,7 @@ class PdfRepairService:
                 visible_ops = sum(cnt for tr, cnt in tr_counts.items() if tr != 3)
 
                 img_rgb: NDArray[np.uint8] | None = None
+                dbnet_pt: tuple[BBox, ...] = ()
                 dbnet_count = 0
                 dbnet_recall = 100.0
 
@@ -189,19 +211,8 @@ class PdfRepairService:
                             )
                             for b in dbnet_px
                         )
-                        native_pt_check = tuple(
-                            WordNode(
-                                text=str(w[4]),
-                                bbox=BBox(
-                                    x0=float(w[0]),
-                                    y0=float(w[1]),
-                                    x1=float(w[2]),
-                                    y1=float(w[3]),
-                                ),
-                                provenance=TextProvenance.NATIVE_VECTOR,
-                            )
-                            for w in raw_words
-                            if str(w[4]).strip()
+                        native_pt_check = _raw_words_to_nodes(
+                            raw_words, TextProvenance.NATIVE_VECTOR
                         )
                         dbnet_recall, _ = compute_dbnet_box_recall(
                             dbnet_pt,
@@ -224,16 +235,37 @@ class PdfRepairService:
                 )
 
                 if page_class in {PageClass.VECTOR_CLEAN, PageClass.OCR_HEALTHY}:
-                    page_docs.append(
-                        PageDocument(
+                    if save_ir_path is not None and raw_words:
+                        if img_rgb is None:
+                            img_rgb = await asyncio.to_thread(_render_page_rgb, page, 180)
+                        prov = (
+                            TextProvenance.NATIVE_VECTOR
+                            if page_class == PageClass.VECTOR_CLEAN
+                            else TextProvenance.OCR_PASS1
+                        )
+                        existing_nodes = _raw_words_to_nodes(raw_words, prov)
+                        passthrough_doc = await self._cascade_ocr.build_passthrough_page_document(
+                            image_rgb=img_rgb,
                             page_number=page_num,
                             width_pt=width_pt,
                             height_pt=height_pt,
                             rotation_deg=rot,
-                            classification=page_class,
-                            strip_mode=StripMode.NONE,
+                            native_words_pt=existing_nodes,
+                            page_class=page_class,
+                            dbnet_boxes_pt=dbnet_pt,
                         )
-                    )
+                        page_docs.append(passthrough_doc)
+                    else:
+                        page_docs.append(
+                            PageDocument(
+                                page_number=page_num,
+                                width_pt=width_pt,
+                                height_pt=height_pt,
+                                rotation_deg=rot,
+                                classification=page_class,
+                                strip_mode=StripMode.NONE,
+                            )
+                        )
                     continue
 
                 if img_rgb is None:
@@ -241,20 +273,7 @@ class PdfRepairService:
 
                 native_nodes: tuple[WordNode, ...] = ()
                 if page_class == PageClass.HYBRID_GAPS:
-                    native_nodes = tuple(
-                        WordNode(
-                            text=str(w[4]).strip(),
-                            bbox=BBox(
-                                x0=float(w[0]),
-                                y0=float(w[1]),
-                                x1=float(w[2]),
-                                y1=float(w[3]),
-                            ),
-                            provenance=TextProvenance.NATIVE_VECTOR,
-                        )
-                        for w in raw_words
-                        if str(w[4]).strip()
-                    )
+                    native_nodes = _raw_words_to_nodes(raw_words, TextProvenance.NATIVE_VECTOR)
 
                 cascade_res = await self._cascade_ocr.process_page(
                     image_rgb=img_rgb,

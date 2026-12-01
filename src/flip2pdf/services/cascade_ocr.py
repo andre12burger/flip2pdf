@@ -335,3 +335,38 @@ class CascadeOcrService:
             uncovered_boxes=uncovered_pt,
             rescue_candidates_count=len(candidates),
         )
+
+    async def build_passthrough_page_document(
+        self,
+        image_rgb: NDArray[np.uint8],
+        page_number: int,
+        width_pt: float,
+        height_pt: float,
+        rotation_deg: int,
+        native_words_pt: Sequence[WordNode],
+        page_class: PageClass,
+        dbnet_boxes_pt: Sequence[BBox] = (),
+    ) -> PageDocument:
+        """Build a layout-ordered PageDocument from existing PDF text for IR export."""
+        h_px, w_px = image_rgb.shape[:2]
+        sx = width_pt / float(max(1, w_px))
+        sy = height_pt / float(max(1, h_px))
+        raw_regions_px = await self._layout_analyzer.analyze(image_rgb)
+        regions_pt = [
+            reg.model_copy(update={"bbox": _scale_bbox(reg.bbox, sx, sy)}) for reg in raw_regions_px
+        ]
+        lines_pt = _group_words_into_lines(native_words_pt)
+        assigned_regions = _assign_lines_to_regions(lines_pt, regions_pt, width_pt, height_pt)
+        ordered_regions = order_regions_and_lines(assigned_regions, width_pt, height_pt)
+
+        page_doc = PageDocument(
+            page_number=page_number,
+            width_pt=width_pt,
+            height_pt=height_pt,
+            rotation_deg=rotation_deg,
+            classification=page_class,
+            strip_mode=StripMode.NONE,
+            regions=ordered_regions,
+        )
+        metrics = evaluate_page_metrics(page_doc, dbnet_boxes_pt, ios_threshold=self._ios_threshold)
+        return page_doc.model_copy(update={"metrics": metrics})

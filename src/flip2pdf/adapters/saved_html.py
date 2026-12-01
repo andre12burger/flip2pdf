@@ -39,6 +39,4 @@ class SavedHtmlAdapter(SourceAdapter):
                 spec.page_texts = fetch_book_text(cdn_match.group(0))
                 return spec
 
-        raise ValueError(
-            f"Could not find flipbook config.js or CDN URL in saved HTML: {html_path}"
-        )
+        raise ValueError(f"Could not find flipbook config.js or CDN URL in saved HTML: {html_path}")

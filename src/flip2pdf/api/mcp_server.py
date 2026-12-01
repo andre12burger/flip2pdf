@@ -63,6 +63,20 @@ class FetchFlipbookRequest(BaseModel):
     optimize: bool = False
 
 
+class ExportDocumentRequest(BaseModel):
+    """Validated arguments for exporting a DocumentIR or PDF to structured formats."""
+
+    model_config = ConfigDict(frozen=True)
+
+    input_path: str
+    output_dir: str
+    formats: list[str] = Field(default_factory=lambda: ["json", "markdown"])
+    extract_assets: bool = False
+    reflow: bool = True
+    pdf_source: str | None = None
+    language: str = "en"
+
+
 _container = build_container()
 mcp: MCPServer = _create_mcp_server("flip2pdf-v2")
 
@@ -158,6 +172,38 @@ async def flip2pdf_fetch_flipbook(
         resume=req.resume,
         optimize=req.optimize,
     )
+
+
+@mcp.tool()
+async def flip2pdf_export_document(
+    input_path: str,
+    output_dir: str,
+    formats: list[str] | None = None,
+    extract_assets: bool = False,
+    reflow: bool = True,
+    pdf_source: str | None = None,
+    language: str = "en",
+) -> dict[str, Any]:
+    """Export a .ir.json or PDF into structured JSON, Markdown, HTML5, and/or XML."""
+    req = ExportDocumentRequest(
+        input_path=input_path,
+        output_dir=output_dir,
+        formats=formats or ["json", "markdown"],
+        extract_assets=extract_assets,
+        reflow=reflow,
+        pdf_source=pdf_source,
+        language=language,
+    )
+    rep = await _container.export_service.export_from_path(
+        input_path=Path(req.input_path),
+        output_dir=Path(req.output_dir),
+        formats=req.formats,
+        extract_assets=req.extract_assets,
+        pdf_source=Path(req.pdf_source) if req.pdf_source else None,
+        reflow=req.reflow,
+        language=req.language,
+    )
+    return rep.model_dump()
 
 
 def main() -> None:

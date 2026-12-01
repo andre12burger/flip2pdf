@@ -42,7 +42,9 @@ async def fetch_all_bytes(
 ) -> tuple[dict[int, bytes], list[int]]:
     """Download or load all page assets concurrently, returning {index: bytes} and failed indices."""
     sem = asyncio.Semaphore(max(1, max_concurrency))
-    limits = httpx.Limits(max_connections=max_concurrency + 2, max_keepalive_connections=max_concurrency)
+    limits = httpx.Limits(
+        max_connections=max_concurrency + 2, max_keepalive_connections=max_concurrency
+    )
     async with httpx.AsyncClient(
         timeout=30.0,
         follow_redirects=True,

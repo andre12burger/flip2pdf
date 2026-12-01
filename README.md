@@ -1,113 +1,98 @@
-# flip2pdf
+# flip2pdf v2
 
-Ferramenta rápida, modular e pronta para agentes (**CLI + Servidor MCP**) para gerar **PDFs pesquisáveis de alta resolução** com texto selecionável alinhado por colunas.
+**Canonical Document IR PDF Repair Engine, Lossless Optimizer, Flipbook Streamer, Structured Multi-Format Exporter (`JSON`, `Markdown`, `HTML`, `XML`), and MCP v2 Server.**
 
-## Recursos
-
-- **Múltiplas fontes de entrada (`adapters/`):**
-  - **AnyFlip CDN:** `https://anyflip.com/<user>/<book>/` (via `online.anyflip.com/.../config.js`, priorizando `/files/large/`).
-  - **HTML salvo:** arquivo `.html` salvo pelo navegador (`Ctrl + S` -> *Página da Web, Completa*) com `config.js`.
-  - **Captura `.har`:** arquivo `.har` exportado do DevTools (*Network -> Export HAR*) — funciona para quase qualquer leitor web sem código específico por site.
-  - **Pasta de imagens:** `.webp`, `.jpg`, `.jpeg`, `.png` em ordem natural.
-  - **PDF existente:** aplica OCR nativo alinhado em PDFs escaneados ou só-imagem.
-- **OCR rápido em memória:** usa `Windows.Media.Ocr` (`pywinrt`) direto em buffers `RGBA8` no Windows (sem arquivos temporários nem subprocessos), com seleção de idioma (`--lang en-US`, recomendável instalar o pacote OCR em inglês no Windows via PowerShell admin: `Add-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0'`) e opção `--ocr rapidocr` (modelo neural PP-OCRv4, mais preciso em scans ruidosos sem `bookText.xml`, porém mais lento em CPU) também usada como fallback em Linux/macOS.
-- **Camada de texto estilo `OCRmyPDF`:** stream PDF único por página (`BT ... ET`) com baseline e fonte uniformes por linha e escala horizontal (`Tz`) exata palavra por palavra, garantindo seleção contínua sem pular palavras; quando o CDN expõe `bookText.xml`, corrige automaticamente pequenos erros de OCR mantendo as coordenadas exatas (desative com `--no-reference-text`).
-- **Ordenação inteligente por colunas (*XY-Cut* recursivo):** mantém títulos largos no topo e lê coluna esquerda antes da direita.
-- **Verificação de qualidade (`verify`) e QA Visual (`--visual-out`):** checa resolução mínima/média, contagem de páginas, cobertura de texto selecionável e gera um PDF de auditoria visual ("Ctrl+A permanente" com caixas verdes nas palavras, badges azuis de ordem de leitura e alertas vermelhos para regiões sem cobertura).
-- **Benchmark contra Ground Truth (`benchmark`):** avalia a precisão real do pipeline (`Char Accuracy %`, `Word Accuracy %`, `Word Recall %` e `Reading Order %`) comparando o OCR contra PDFs vetoriais oficiais (ex.: WotC Basic Rules).
-- **Servidor MCP (`flip2pdf-mcp`):** pronto para uso por agentes autônomos.
+`flip2pdf` turns scanned PDFs, broken-CMap PDFs, hybrid vector/image PDFs, flipbook CDNs, saved HTML, HAR captures, and image folders into:
+1. **Impeccable searchable PDFs** using a shared minimal Unicode Type0 `GlyphlessFont` (`3 Tr`), lossless XObject preservation, and surgical page-by-page repair.
+2. **Clean structured outputs** (`JSON`, GitHub-Flavored `Markdown`, XSS-escaped `HTML5`, and `ElementTree` `XML`) with reconstructed tables, paragraph reflow, de-hyphenation, and extracted PNG figure assets.
 
 ---
 
-## Instalação
+## Core Capabilities
+
+- **Surgical Page Classifier (`PageClass`):** Inspects every page individually and avoids touching already clean content:
+  - `VECTOR_CLEAN` & `OCR_HEALTHY` → untouched pass-through
+  - `OCR_BROKEN` → strips broken `0 Tr` CMap text (`ALL_TEXT`) or stale `3 Tr` layers (`INVISIBLE_ONLY`) without recompressing images, then reinjects clean Unicode `GlyphlessFont`
+  - `HYBRID_GAPS` → preserves native vector text and injects `3 Tr` **only** into uncovered raster gaps (tables/callouts)
+  - `IMAGE_ONLY` → lossless in-place invisible Unicode text injection
+- **3-Stage Cascade OCR + Rescue Pass:**
+  - Stage 1: DBNet text detection + `PP_DOC_LAYOUTV2` semantic layout segmentation (`DirectML` GPU or CPU fallback)
+  - Stage 2: Dedicated Latin/English ONNX recognition (`en_PP-OCRv5`, `latin_PP-OCRv5`, or native Windows `WinRT`)
+  - Stage 3: Targeted Rescue Crops (`UNCOVERED_GAP`, `LOW_CONFIDENCE < 0.85`, or `SUSPICIOUS_TOKEN`) with 2x+ adaptive upscaling, parchment normalization, dark-banner auto-inversion, and NumPy IoS spatial merging
+- **Shared Unicode `GlyphlessFont` (`< 15 KB` overhead):** Single document-wide Type0/CID font + `/ToUnicode` CMap + `q/Q` graphics isolation + full affine matrix support for `/Rotate` (`0°/90°/180°/270°`) and shifted `/CropBox` (`0` `?` characters).
+- **Lossless PDF Optimizer (`--optimize`):** SHA-256 `/Image` XObject deduplication across pages, unreferenced resource pruning, Flate recompression, Fast Web View linearization, and TOC preservation / automatic `--generate-toc`.
+- **Constant-Memory Streaming & Disk Checkpoints:** Bounded `asyncio.Queue` producer-consumer orchestration with atomic `.ir.json` checkpoints (`--resume`) and resilient HTTP fetching (`Retry-After` on `429` + per-page `large` → `mobile` fallback).
+- **Multi-Format Exporters:** Reconstructs 2D tables (`table_reconstructor`), reflows and de-hyphenates EN/PT-BR paragraphs (`text_flow`), extracts `FIGURE` PNG crops safely, and writes semantic `JSON`, `Markdown`, `HTML5`, and `XML`.
+
+---
+
+## Installation
 
 ```bash
 git clone https://github.com/andre12burger/flip2pdf.git
 cd flip2pdf
-pip install -e .
-```
-
-Para incluir o fallback multiplataforma (`rapidocr-onnxruntime`, recomendado no Linux):
-
-```bash
 pip install -e ".[ocr-fallback]"
 ```
 
----
+On Windows with an AMD/NVIDIA/Intel GPU, add DirectML acceleration without requiring a CUDA Toolkit:
 
-## Uso (CLI)
-
-### 1. Inspecionar uma fonte antes de baixar
 ```bash
-flip2pdf inspect "https://anyflip.com/lwrj/tdos/"
-```
-
-### 2. Gerar PDF pesquisável em alta resolução
-```bash
-# Direto da URL (quando o CDN é público)
-flip2pdf "https://anyflip.com/lwrj/tdos/" -o "Hoard_of_the_Dragon_Queen.pdf"
-
-# A partir de um .har exportado do navegador (cobre sites com login/Cloudflare)
-flip2pdf "captura.har" -o "livro.pdf"
-
-# A partir de HTML salvo ou pasta de imagens
-flip2pdf "pagina_salva.html" -o "livro.pdf"
-flip2pdf "./paginas/" -o "livro.pdf"
-```
-
-### 3. Testar qualidade de um PDF gerado e gerar QA Visual
-```bash
-# Auditoria rápida (JSON)
-flip2pdf verify "Hoard_of_the_Dragon_Queen.pdf"
-
-# Gerar PDF de QA Visual ("Ctrl+A permanente" + ordem de leitura + alertas)
-flip2pdf verify "Hoard_of_the_Dragon_Queen.pdf" --visual-out "qa_overlay.pdf" --pages 1-10
-```
-
-### 4. Rodar Benchmark contra um PDF vetorial oficial (Ground Truth)
-```bash
-# Rasteriza páginas de um PDF oficial, passa pelo pipeline completo e mede acurácia real
-flip2pdf benchmark "D&D_5e_Basic_Rules.pdf" --pages 4-8 --dpi 180 --visual-out "bench_qa.pdf"
+pip install -e ".[ocr-fallback,directml]"
 ```
 
 ---
 
-## Uso como Servidor MCP (Agentes Autônomos)
+## CLI Usage
 
-Inicie manualmente com `flip2pdf-mcp`, ou adicione na configuração MCP do seu cliente (Antigravity, Claude Desktop, Cursor):
+```bash
+# Inspect a PDF
+flip2pdf inspect "book.pdf"
+
+# Surgically repair and losslessly optimize an existing PDF + save Document IR
+flip2pdf repair "book.pdf" -o "book_repaired.pdf" --lang en --optimize --generate-toc --save-ir "book.ir.json"
+
+# Stream a flipbook CDN / HAR / HTML / PDF / image directory into a searchable PDF
+flip2pdf fetch "https://anyflip.com/<user>/<book>/" -o "book.pdf" --lang pt-BR --optimize
+
+# Export a saved .ir.json (or PDF) to JSON, Markdown, HTML, and XML + cropped figure PNGs
+flip2pdf export "book.ir.json" -o "./exported/" --formats json,markdown,html,xml --extract-assets --pdf-source "book.pdf"
+
+# Start MCP v2 stdio server
+flip2pdf mcp
+```
+
+---
+
+## MCP v2 Server (`flip2pdf-mcp`)
+
+Compatible with both `mcp 2.x` (`MCPServer`) and `mcp 1.x` (`FastMCP`), emitting structured JSON logs strictly to `stderr` (`0` bytes of noise on `stdout`):
 
 ```json
 {
   "mcpServers": {
     "flip2pdf": {
-      "command": "flip2pdf-mcp"
+      "command": "flip2pdf-mcp",
+      "env": {
+        "FLIP2PDF_USE_DIRECTML": "true",
+        "FLIP2PDF_OCR_CONCURRENCY": "1",
+        "FLIP2PDF_LOG_LEVEL": "INFO"
+      }
     }
   }
 }
 ```
 
-### Tools MCP expostas
+### Exposed MCP Tools
 
-| Tool | Descrição |
+| Tool | Description |
 | :--- | :--- |
-| `inspect_source` | Detecta o adaptador, título e quantidade de páginas de uma URL, `.har`, `.html`, `.pdf` ou pasta. |
-| `build_searchable_pdf` | Baixa/carrega páginas em paralelo, executa OCR + XY-Cut e gera o PDF pesquisável. |
-| `ocr_existing_pdf` | Aplica OCR alinhado por colunas em um PDF escaneado/só-imagem existente. |
-| `verify_pdf_quality` | Audita integridade, resolução das imagens e cobertura de texto selecionável do PDF. |
-| `generate_visual_qa` | Gera PDF de auditoria visual ("Ctrl+A permanente", ordem de leitura e nota 0–100 por página). |
-| `benchmark_ocr_against_pdf` | Mede acurácia real (`Char`, `Word`, `Recall`, `Reading Order`) contra um PDF vetorial oficial. |
+| `flip2pdf_inspect_pdf` | Inspect page count, selectable text coverage, TOC presence, and size. |
+| `flip2pdf_repair_pdf` | Classify pages and surgically repair/inject lossless OCR Unicode layers + optional optimize/TOC/IR. |
+| `flip2pdf_fetch_flipbook` | Stream pages from URL, `.har`, `.html`, `.pdf`, or folder into a searchable PDF with checkpoint resume. |
+| `flip2pdf_export_document` | Export `.ir.json` or PDF into `json`, `markdown`, `html`, and `xml` with optional PNG asset extraction. |
 
 ---
 
-## Aplicabilidade e Limites
+## Development & Architecture
 
-- **Funciona direto por URL:** leitores cujos assets de página estão em CDNs públicos (ex.: `online.anyflip.com`).
-- **Funciona via `.har` ou HTML salvo:** sites protegidos por sessão/login/WAF onde o usuário acessa legitimamente pelo navegador.
-- **Fora de escopo:** não realiza *bypass* de CAPTCHAs, desafios anti-bot ou DRM criptografado.
-
-## Desenvolvimento e Testes
-
-```bash
-pip install -e ".[dev]"
-pytest -v
-```
+See [docs/architecture.md](docs/architecture.md) for the Clean Architecture boundaries, `DocumentIR` schema, and quality verification gates (`ruff`, `mypy --strict`, `pytest`).

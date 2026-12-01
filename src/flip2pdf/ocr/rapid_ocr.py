@@ -21,7 +21,7 @@ class RapidOcrBackend(OcrBackend):
         rgb = np.array(scaled_img.convert("RGB"))
         res, _ = self._ocr(rgb)
         lines: list[OcrLine] = []
-        for box, text, _score in (res or []):
+        for box, text, _score in res or []:
             if not text or not text.strip():
                 continue
             xs = [p[0] * inv_scale for p in box]

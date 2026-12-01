@@ -116,6 +116,7 @@ class LayoutRegion(BaseModel):
     bbox: BBox
     lines: tuple[LineNode, ...] = ()
     table_cells: tuple[tuple[str, ...], ...] | None = None
+    asset_path: str | None = None
 
 
 class PageMetrics(BaseModel):

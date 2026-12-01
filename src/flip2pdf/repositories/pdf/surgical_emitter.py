@@ -200,6 +200,11 @@ class SurgicalPdfEmitter:
                     continue
 
                 if page_doc.strip_mode != StripMode.NONE:
+                    if page_doc.strip_mode == StripMode.ALL_TEXT and not before_image_hashes[idx]:
+                        raise PdfStripError(
+                            f"Refusing StripMode.ALL_TEXT on page {page_num}: "
+                            "page has no image XObjects."
+                        )
                     strip_page_text(pdf, page, page_doc.strip_mode)
                     pages_stripped += 1
 

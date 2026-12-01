@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pikepdf
 import pymupdf
+import pytest
 from PIL import Image
 
+from flip2pdf.domain.exceptions import PdfStripError
 from flip2pdf.domain.ir import (
     BBox,
     DocumentIR,
@@ -415,3 +417,42 @@ def test_surgical_strip_invisible_only_and_all_text_lossless_xobjects(tmp_path: 
             bytes(pk2.pages[0]["/Resources"]["/XObject"]["/Im0"].read_raw_bytes())
         ).hexdigest()
         assert got_sha == expected_sha
+
+
+def test_surgical_emitter_refuses_strip_all_text_without_images(tmp_path: Path) -> None:
+    """Defense-in-depth: ALL_TEXT must never erase visible glyphs on an image-less vector page."""
+    src_vec = tmp_path / "pure_vec.pdf"
+    dst_vec = tmp_path / "pure_vec_out.pdf"
+    with pikepdf.Pdf.new() as pk:
+        font = pk.make_indirect(
+            pikepdf.Dictionary(
+                {
+                    "/Type": pikepdf.Name("/Font"),
+                    "/Subtype": pikepdf.Name("/Type1"),
+                    "/BaseFont": pikepdf.Name("/Helvetica"),
+                    "/Encoding": pikepdf.Name("/WinAnsiEncoding"),
+                }
+            )
+        )
+        page = pk.add_blank_page(page_size=(612, 792))
+        page["/Resources"] = pikepdf.Dictionary({"/Font": pikepdf.Dictionary({"/F1": font})})
+        page["/Contents"] = pk.make_stream(
+            b"BT 0 Tr /F1 18 Tf 1 0 0 1 40 700 Tm (Visible Vector) Tj ET"
+        )
+        pk.save(str(src_vec))
+
+    bad_ir = DocumentIR(
+        source_id="pure_vec",
+        pages=(
+            PageDocument(
+                page_number=1,
+                width_pt=612.0,
+                height_pt=792.0,
+                classification=PageClass.OCR_BROKEN,
+                strip_mode=StripMode.ALL_TEXT,
+                regions=(),
+            ),
+        ),
+    )
+    with pytest.raises(PdfStripError):
+        SurgicalPdfEmitter().emit_sync(src_vec, dst_vec, bad_ir)

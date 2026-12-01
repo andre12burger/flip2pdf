@@ -93,6 +93,20 @@ def _render_page_rgb(page: Any, dpi: int = 180) -> NDArray[np.uint8]:
         return np.array(img.convert("RGB"), dtype=np.uint8)
 
 
+def _page_has_full_scan_image(page: Any, width_pt: float, height_pt: float) -> bool:
+    """Return True when a raster image covers at least 40% of the page area."""
+    page_area = max(1.0, width_pt * height_pt)
+    for info in page.get_image_info(xrefs=False):
+        bbox = info.get("bbox")
+        if not bbox or len(bbox) < 4:
+            continue
+        iw = max(0.0, float(bbox[2]) - float(bbox[0]))
+        ih = max(0.0, float(bbox[3]) - float(bbox[1]))
+        if (iw * ih) / page_area >= 0.40:
+            return True
+    return False
+
+
 def _raw_words_to_nodes(
     raw_words: Sequence[tuple[Any, ...]],
     provenance: TextProvenance,
@@ -182,6 +196,7 @@ class PdfRepairService:
                 tr_counts = await asyncio.to_thread(inspect_page_tr_modes, pk_page)
                 invisible_ops = tr_counts.get(3, 0)
                 visible_ops = sum(cnt for tr, cnt in tr_counts.items() if tr != 3)
+                has_full_scan = _page_has_full_scan_image(page, width_pt, height_pt)
 
                 img_rgb: NDArray[np.uint8] | None = None
                 dbnet_pt: tuple[BBox, ...] = ()
@@ -227,6 +242,7 @@ class PdfRepairService:
                     dbnet_box_recall_pct=dbnet_recall,
                     invisible_text_ops=invisible_ops,
                     visible_text_ops=visible_ops,
+                    has_full_page_scan=has_full_scan,
                     corrupted_glyph_ratio_pct=corrupt_pct,
                 )
                 page_class, strip_mode = classify_page(
@@ -238,23 +254,48 @@ class PdfRepairService:
                     if save_ir_path is not None and raw_words:
                         if img_rgb is None:
                             img_rgb = await asyncio.to_thread(_render_page_rgb, page, 180)
-                        prov = (
-                            TextProvenance.NATIVE_VECTOR
-                            if page_class == PageClass.VECTOR_CLEAN
-                            else TextProvenance.OCR_PASS1
+                        vector_broken_cmap = page_class == PageClass.VECTOR_CLEAN and (
+                            corrupt_pct >= 5.0
+                            or clean_pct < self._settings.clean_word_ratio_threshold
                         )
-                        existing_nodes = _raw_words_to_nodes(raw_words, prov)
-                        passthrough_doc = await self._cascade_ocr.build_passthrough_page_document(
-                            image_rgb=img_rgb,
-                            page_number=page_num,
-                            width_pt=width_pt,
-                            height_pt=height_pt,
-                            rotation_deg=rot,
-                            native_words_pt=existing_nodes,
-                            page_class=page_class,
-                            dbnet_boxes_pt=dbnet_pt,
-                        )
-                        page_docs.append(passthrough_doc)
+                        if vector_broken_cmap:
+                            cascade_res = await self._cascade_ocr.process_page(
+                                image_rgb=img_rgb,
+                                page_number=page_num,
+                                width_pt=width_pt,
+                                height_pt=height_pt,
+                                language=language,
+                                rotation_deg=rot,
+                                native_words=(),
+                                page_class=PageClass.VECTOR_CLEAN,
+                                strip_mode=StripMode.NONE,
+                            )
+                            clean_ir_page, _ = postprocess_spelling(
+                                cascade_res.page,
+                                language=language,
+                                glossary=glossary,
+                            )
+                            page_docs.append(clean_ir_page)
+                        else:
+                            prov = (
+                                TextProvenance.NATIVE_VECTOR
+                                if page_class == PageClass.VECTOR_CLEAN
+                                else TextProvenance.OCR_PASS1
+                            )
+                            existing_nodes = _raw_words_to_nodes(raw_words, prov)
+                            passthrough_doc = (
+                                await self._cascade_ocr.build_passthrough_page_document(
+                                    image_rgb=img_rgb,
+                                    page_number=page_num,
+                                    width_pt=width_pt,
+                                    height_pt=height_pt,
+                                    rotation_deg=rot,
+                                    native_words_pt=existing_nodes,
+                                    page_class=page_class,
+                                    dbnet_boxes_pt=dbnet_pt,
+                                )
+                            )
+                            page_docs.append(passthrough_doc)
                     else:
                         page_docs.append(
                             PageDocument(

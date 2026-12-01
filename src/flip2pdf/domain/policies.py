@@ -64,6 +64,7 @@ def decide_strip_mode(
     page_class: PageClass,
     invisible_ops: int = 0,
     visible_ops: int = 0,
+    has_full_page_scan: bool = False,
 ) -> StripMode:
     """Determine the surgical text-stripping mode required for a classified page."""
     if page_class in {
@@ -77,6 +78,9 @@ def decide_strip_mode(
     total_ops = invisible_ops + visible_ops
     if total_ops > 0 and (invisible_ops / float(total_ops)) >= 0.80:
         return StripMode.INVISIBLE_ONLY
+    if visible_ops > 0 and not has_full_page_scan:
+        # Never delete visible 0 Tr vector glyphs unless a full-page scan image backs the page.
+        return StripMode.NONE
     return StripMode.ALL_TEXT
 
 

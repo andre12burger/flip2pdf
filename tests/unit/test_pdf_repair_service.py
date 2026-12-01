@@ -307,3 +307,67 @@ async def test_pdf_repair_service_hybrid_gaps_injects_only_new_words(tmp_path: P
     assert words.count("Header") == 1
     assert "GapRescued" in words
     assert "Repaired" not in words
+
+
+@pytest.mark.asyncio
+async def test_pdf_repair_service_preserves_pure_vector_page_with_broken_cmap(
+    tmp_path: Path,
+) -> None:
+    """Pure vector PDF (0 images, bad 0 Tr CMap) preserves vector glyphs and builds clean IR."""
+    src = tmp_path / "vector_bad_cmap.pdf"
+    dst = tmp_path / "vector_bad_cmap_repaired.pdf"
+    ir_out = tmp_path / "vector_bad_cmap.ir.json"
+
+    with pikepdf.Pdf.new() as pk:
+        font = pk.make_indirect(
+            pikepdf.Dictionary(
+                {
+                    "/Type": pikepdf.Name("/Font"),
+                    "/Subtype": pikepdf.Name("/Type1"),
+                    "/BaseFont": pikepdf.Name("/Helvetica"),
+                    "/Encoding": pikepdf.Name("/WinAnsiEncoding"),
+                }
+            )
+        )
+        pg = pk.add_blank_page(page_size=(612, 792))
+        pg["/Resources"] = pikepdf.Dictionary({"/Font": pikepdf.Dictionary({"/F1": font})})
+        pg["/Contents"] = pk.make_stream(
+            b'BT 0 Tr /F1 24 Tf 1 0 0 1 40 700 Tm (voce" meca"nicas 9l d]n]d$) Tj ET'
+        )
+        pk.save(str(src))
+
+    detector = _PerfectVectorDetector(hybrid_page=False)
+    rec = _FakeRecognizer()
+    cascade = CascadeOcrService(
+        detector=detector,
+        layout_analyzer=_FakeLayout(),
+        primary_recognizer=rec,
+        rescue_recognizer=rec,
+    )
+    service = PdfRepairService(
+        cascade_ocr=cascade,
+        detector=detector,
+        emitter=SurgicalPdfEmitter(),
+    )
+
+    rep = await service.repair_pdf(src, dst, save_ir_path=ir_out)
+    assert rep.pages[0].classification == PageClass.VECTOR_CLEAN
+    assert rep.pages[0].strip_mode == StripMode.NONE
+    assert rep.pages_passed_through == 1
+    assert rep.pages_repaired == 0
+
+    # Visual PDF dark pixels (rendered glyphs) MUST match source exactly (no blanking!)
+    d_src, d_dst = pymupdf.open(src), pymupdf.open(dst)
+    try:
+        arr1 = np.frombuffer(d_src[0].get_pixmap(dpi=100, alpha=False).samples, dtype=np.uint8)
+        arr2 = np.frombuffer(d_dst[0].get_pixmap(dpi=100, alpha=False).samples, dtype=np.uint8)
+        assert float((arr1 < 245).mean()) > 0.0
+        assert abs(float((arr1 < 245).mean()) - float((arr2 < 245).mean())) < 1e-4
+    finally:
+        d_src.close()
+        d_dst.close()
+
+    # DocumentIR still receives clean Unicode OCR words for JSON/Markdown/HTML exports
+    loaded_ir = load_document_ir(ir_out)
+    ir_text = " ".join(ln.text for reg in loaded_ir.pages[0].regions for ln in reg.lines)
+    assert "Repaired" in ir_text

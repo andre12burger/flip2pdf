@@ -71,7 +71,7 @@ flip2pdf batch-run \
 
 Open [notebooks/colab_batch_worker.ipynb](../notebooks/colab_batch_worker.ipynb) directly in Google Colab:
 
-1. Installs `flip2pdf[colab]` directly from GitHub (`winrt-*` packages are automatically skipped on Linux via `sys_platform == 'win32'`).
+1. Installs `flip2pdf[colab]` directly from GitHub (`winrt-*` packages are automatically skipped on Linux via `sys_platform == 'win32'`), and reinstalls `onnxruntime-gpu` after removing `rapidocr`'s CPU `onnxruntime` wheel so `CUDAExecutionProvider` is active on first run without restarting the runtime.
 2. Mounts Google Drive and exposes all flags via Colab `#@param` fields.
 3. Confirms `CUDAExecutionProvider` is active before starting OCR.
-4. Runs `flip2pdf batch-run` inside a `try ... finally` guard that invokes `google.colab.runtime.unassign()` when `AUTO_UNASSIGN_RUNTIME=True`, preventing idle GPU charges if a batch finishes early or fails.
+4. Streams `flip2pdf batch-run` output live inside a `try ... finally` guard that invokes `google.colab.runtime.unassign()` when `AUTO_UNASSIGN_RUNTIME=True`, preventing idle GPU charges if a batch finishes early or fails.

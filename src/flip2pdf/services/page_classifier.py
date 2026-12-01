@@ -44,11 +44,15 @@ def classify_page(
         or signals.clean_word_ratio_pct < clean_word_threshold
     )
     if is_corrupted:
+        if not is_predominantly_invisible and not signals.has_full_page_scan:
+            # Pure-vector broken-CMap page: keep visible vector glyphs untouched (never strip 0 Tr).
+            return PageClass.VECTOR_CLEAN, StripMode.NONE
         page_class = PageClass.OCR_BROKEN
         strip_mode = decide_strip_mode(
             page_class,
             invisible_ops=signals.invisible_text_ops,
             visible_ops=signals.visible_text_ops,
+            has_full_page_scan=signals.has_full_page_scan,
         )
         return page_class, strip_mode
 

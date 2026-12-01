@@ -61,7 +61,7 @@ def test_classify_ocr_healthy() -> None:
 
 
 def test_classify_ocr_broken_0tr_corrupted_cmap() -> None:
-    """Pages like ESK_p06 have 0 Tr text ops with corrupted CMap glyphs -> ALL_TEXT."""
+    """Scanned pages like ESK_p06 have 0 Tr text ops + corrupted CMap glyphs -> ALL_TEXT."""
     signals = PageTextSignals(
         total_words=939,
         clean_word_ratio_pct=42.0,
@@ -69,11 +69,29 @@ def test_classify_ocr_broken_0tr_corrupted_cmap() -> None:
         dbnet_box_recall_pct=99.8,
         invisible_text_ops=0,
         visible_text_ops=168,
+        has_full_page_scan=True,
         corrupted_glyph_ratio_pct=35.0,
     )
     page_class, strip_mode = classify_page(signals)
     assert page_class == PageClass.OCR_BROKEN
     assert strip_mode == StripMode.ALL_TEXT
+
+
+def test_classify_vector_broken_cmap_without_scan_never_strips_0tr() -> None:
+    """Pure vector PDFs (no scan image) with combining/garbled ToUnicode must NEVER erase 0 Tr."""
+    signals = PageTextSignals(
+        total_words=724,
+        clean_word_ratio_pct=91.6,
+        dbnet_box_count=120,
+        dbnet_box_recall_pct=99.0,
+        invisible_text_ops=0,
+        visible_text_ops=130,
+        has_full_page_scan=False,
+        corrupted_glyph_ratio_pct=0.8,
+    )
+    page_class, strip_mode = classify_page(signals)
+    assert page_class == PageClass.VECTOR_CLEAN
+    assert strip_mode == StripMode.NONE
 
 
 def test_classify_ocr_broken_3tr_low_recall_uses_invisible_only() -> None:

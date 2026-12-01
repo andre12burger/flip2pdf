@@ -29,6 +29,7 @@ from flip2pdf.domain.policies import (
     RescueReason,
     decide_strip_mode,
     find_rescue_candidates,
+    is_suspicious_token,
 )
 
 __all__ = [
@@ -54,6 +55,7 @@ __all__ = [
     "WordNode",
     "decide_strip_mode",
     "find_rescue_candidates",
+    "is_suspicious_token",
     "load_document_ir",
     "save_document_ir",
 ]

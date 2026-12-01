@@ -30,7 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ocr-fallback = ["rapidocr-onnxruntime>=1.2"]
+ocr-fallback = ["rapidocr-onnxruntime>=1.2", "rapidocr>=3.0", "rapid-layout>=1.0"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
@@ -47,6 +47,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "e2e: end-to-end tests requiring local PDFs and ONNX/OCR backends",
+]
 
 [tool.ruff]
 line-length = 100
@@ -69,7 +73,10 @@ module = [
     "mcp.*",
     "winrt.*",
     "cv2.*",
+    "rapidocr.*",
     "rapidocr_onnxruntime.*",
+    "rapid_layout.*",
     "symspellpy.*",
+    "onnxruntime.*",
 ]
 ignore_missing_imports = true

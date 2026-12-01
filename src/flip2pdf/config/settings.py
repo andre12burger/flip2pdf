@@ -22,10 +22,13 @@ class Flip2PdfSettings(BaseSettings):
     )
 
     ocr_provider: Literal["auto", "winrt", "rapidocr", "latin_onnx"] = "auto"
+    layout_backend: Literal["auto", "rapid_layout", "heuristic"] = "auto"
     use_directml: bool = True
     rescue_ios_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
     rescue_confidence_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     clean_word_ratio_threshold: float = Field(default=95.0, ge=0.0, le=100.0)
+    min_crop_height_px: int = Field(default=56, ge=32, le=256)
+    glossary_path: Path | None = None
     cache_dir: Path = Path(".flip2pdf_cache")
     log_level: str = "INFO"
 

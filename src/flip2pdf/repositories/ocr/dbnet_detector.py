@@ -1,0 +1,99 @@
+"""Async DBNet text-polygon detector backed by ONNX DirectML / CPU."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from flip2pdf.domain.exceptions import OcrBackendError
+from flip2pdf.domain.ir import BBox
+from flip2pdf.repositories.ocr.onnx_runtime import is_directml_available
+
+
+def is_dark_background(
+    image_rgb: NDArray[np.uint8],
+    bbox: BBox,
+    threshold: float = 115.0,
+) -> bool:
+    """Return True when the median pixel luminance inside bbox indicates a dark background."""
+    h_img, w_img = image_rgb.shape[:2]
+    x0 = max(0, int(bbox.x0))
+    y0 = max(0, int(bbox.y0))
+    x1 = min(w_img, int(bbox.x1))
+    y1 = min(h_img, int(bbox.y1))
+    if x1 <= x0 or y1 <= y0:
+        return False
+    patch = image_rgb[y0:y1, x0:x1]
+    lum = 0.299 * patch[:, :, 0] + 0.587 * patch[:, :, 1] + 0.114 * patch[:, :, 2]
+    return float(np.median(lum)) < threshold
+
+
+class DbNetTextDetector:
+    """Lazy-loaded ONNX DBNet text detector implementing the TextDetector Protocol."""
+
+    def __init__(self, use_directml: bool = True, limit_side_len: int = 960) -> None:
+        self._use_directml = use_directml
+        self._limit_side_len = limit_side_len
+        self._engine: Any = None
+
+    def _get_engine(self) -> Any:
+        if self._engine is not None:
+            return self._engine
+        dml = self._use_directml and is_directml_available()
+        try:
+            from rapidocr import ModelType, OCRVersion, RapidOCR
+
+            self._engine = RapidOCR(
+                params={
+                    "EngineConfig.onnxruntime.use_dml": dml,
+                    "Det.ocr_version": OCRVersion.PPOCRV4,
+                    "Det.model_type": ModelType.MOBILE,
+                    "Det.limit_side_len": self._limit_side_len,
+                    "Global.use_det": True,
+                    "Global.use_cls": False,
+                    "Global.use_rec": False,
+                }
+            )
+            return self._engine
+        except ImportError:
+            pass
+
+        try:
+            from rapidocr_onnxruntime import RapidOCR as RapidLegacy
+
+            self._engine = RapidLegacy(det_use_dml=dml)
+            return self._engine
+        except Exception as exc:
+            raise OcrBackendError(f"Failed to initialize DBNet text detector: {exc}") from exc
+
+    def _detect_sync(self, image_rgb: NDArray[np.uint8]) -> tuple[BBox, ...]:
+        engine = self._get_engine()
+        res = engine(image_rgb, use_det=True, use_cls=False, use_rec=False)
+
+        raw_boxes: Any
+        if hasattr(res, "boxes"):
+            raw_boxes = res.boxes
+        elif isinstance(res, tuple):
+            raw_boxes = res[0]
+        else:
+            raw_boxes = res
+
+        if raw_boxes is None:
+            return ()
+
+        boxes: list[BBox] = []
+        for poly in raw_boxes:
+            xs = [float(pt[0]) for pt in poly]
+            ys = [float(pt[1]) for pt in poly]
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
+            if x1 > x0 and y1 > y0:
+                boxes.append(BBox(x0=x0, y0=y0, x1=x1, y1=y1))
+        return tuple(boxes)
+
+    async def detect(self, image_rgb: NDArray[np.uint8]) -> tuple[BBox, ...]:
+        """Detect text-line bounding boxes in page pixel coordinates."""
+        return await asyncio.to_thread(self._detect_sync, image_rgb)

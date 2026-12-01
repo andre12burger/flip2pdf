@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from enum import StrEnum
 
@@ -9,12 +10,18 @@ from pydantic import BaseModel, ConfigDict
 
 from flip2pdf.domain.ir import BBox, PageClass, StripMode, TextProvenance, WordNode
 
+_EDGE_PUNCT = ".,;:!?()[]{}\"'«»—–-/|"
+_SUSPICIOUS_INNER_RE = re.compile(r"[@#$~^*_=<>\\|`]")
+_CJK_PUNCT_RE = re.compile(r"[（），。；：！？【】「」]")
+_CTRL_OR_QMARK_INNER_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]\?[A-Za-zÀ-ÖØ-öø-ÿ]|\ufffd")
+
 
 class RescueReason(StrEnum):
     """Reason why a region or token triggers Stage 3 Rescue OCR."""
 
     UNCOVERED_GAP = "uncovered_gap"
     LOW_CONFIDENCE = "low_confidence"
+    SUSPICIOUS_TOKEN = "suspicious_token"
 
 
 class RescueCandidate(BaseModel):
@@ -26,6 +33,31 @@ class RescueCandidate(BaseModel):
     bbox: BBox
     word_text: str | None = None
     confidence: float | None = None
+
+
+def is_suspicious_token(text: str) -> bool:
+    """Detect lexical or encoding anomalies in OCR tokens lacking confidence scores.
+
+    Intended primarily for Pass 1 backends such as WinRT that return confidence=None,
+    catching fused symbols ('@sabedoria'), CJK fullwidth punctuation, or broken chars.
+    """
+    stripped = text.strip()
+    if not stripped:
+        return True
+
+    if _CJK_PUNCT_RE.search(stripped) or _CTRL_OR_QMARK_INNER_RE.search(stripped):
+        return True
+
+    # Check symbols fused with alphanumeric characters (ignoring normal word-edge punctuation)
+    core = stripped.strip(_EDGE_PUNCT)
+    if not core:
+        return False
+
+    if _SUSPICIOUS_INNER_RE.search(stripped) and any(ch.isalnum() for ch in stripped):
+        return True
+
+    # Suspicious repeated punctuation fused inside an alphanumeric word (e.g., "drag..on")
+    return bool(re.search(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}[^\w\s'’-][A-Za-zÀ-ÖØ-öø-ÿ]{2,}", core))
 
 
 def decide_strip_mode(
@@ -64,7 +96,7 @@ def find_rescue_candidates(
     ios_threshold: float = 0.35,
     conf_threshold: float = 0.85,
 ) -> tuple[RescueCandidate, ...]:
-    """Identify uncovered DBNet polygons and low-confidence OCR words for Rescue Pass."""
+    """Identify uncovered DBNet polygons, low-confidence words, and suspicious tokens."""
     candidates: list[RescueCandidate] = []
 
     for dbox in dbnet_boxes:
@@ -82,13 +114,23 @@ def find_rescue_candidates(
     for word in words:
         if word.provenance == TextProvenance.NATIVE_VECTOR:
             continue
-        if word.confidence is not None and word.confidence < conf_threshold:
+        if word.confidence is not None:
+            if word.confidence < conf_threshold:
+                candidates.append(
+                    RescueCandidate(
+                        reason=RescueReason.LOW_CONFIDENCE,
+                        bbox=word.bbox,
+                        word_text=word.text,
+                        confidence=word.confidence,
+                    )
+                )
+        elif is_suspicious_token(word.text):
             candidates.append(
                 RescueCandidate(
-                    reason=RescueReason.LOW_CONFIDENCE,
+                    reason=RescueReason.SUSPICIOUS_TOKEN,
                     bbox=word.bbox,
                     word_text=word.text,
-                    confidence=word.confidence,
+                    confidence=None,
                 )
             )
 

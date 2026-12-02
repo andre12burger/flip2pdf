@@ -13,7 +13,7 @@ POLICY="${POLICY:-balanced}"
 MAX_WORKERS="${MAX_WORKERS:-2}"
 TARGET_MINUTES="${TARGET_MINUTES:-90}"
 LANGUAGE="${LANGUAGE:-en}"
-FLIP2PDF_REF="${FLIP2PDF_REF:-v2.2.0}"
+FLIP2PDF_REF="${FLIP2PDF_REF:-v2.2.1}"
 AUTO_STOP="${AUTO_STOP:-1}"
 
 if ! command -v colab >/dev/null 2>&1; then

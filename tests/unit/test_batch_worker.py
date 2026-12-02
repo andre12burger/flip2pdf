@@ -581,3 +581,45 @@ async def test_batch_worker_avoids_prehashing_non_done_or_beyond_max_files(
         next(p for p in hashed_paths if p.is_relative_to(stage_dir)),
     ]
     assert not any(p.name == "04.pdf" for p in hashed_paths)
+
+
+def test_onnx_recognizer_unpack_handles_wordinfo_and_misaligned_word_results() -> None:
+    word_info_like = SimpleNamespace(words=[["Arcane", "Bolt"]], line_txt_len=11.0)
+    out_wordinfo = SimpleNamespace(
+        txts=("Arcane Bolt",),
+        scores=(0.95,),
+        boxes=[[[10.0, 10.0], [110.0, 10.0], [110.0, 30.0], [10.0, 30.0]]],
+        word_results=(word_info_like,),
+    )
+    lines_wi = OnnxLatinTextRecognizer._unpack_output(out_wordinfo, TextProvenance.OCR_PASS1)
+    assert len(lines_wi) == 1
+    assert [w.text for w in lines_wi[0].words] == ["Arcane", "Bolt"]
+
+    out_misaligned = SimpleNamespace(
+        txts=("First line", "Second line"),
+        scores=(0.9, 0.92),
+        boxes=[
+            [[0.0, 0.0], [100.0, 0.0], [100.0, 20.0], [0.0, 20.0]],
+            [[0.0, 30.0], [100.0, 30.0], [100.0, 50.0], [0.0, 50.0]],
+        ],
+        word_results=([("Only", 0.9, [[0.0, 0.0], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]])],),
+    )
+    lines_mis = OnnxLatinTextRecognizer._unpack_output(out_misaligned, TextProvenance.OCR_PASS1)
+    assert len(lines_mis) == 2
+    assert [w.text for w in lines_mis[0].words] == ["First", "line"]
+    assert [w.text for w in lines_mis[1].words] == ["Second", "line"]
+
+    out_valid = SimpleNamespace(
+        txts=("Fireball",),
+        scores=(0.99,),
+        boxes=[[[10.0, 10.0], [80.0, 10.0], [80.0, 30.0], [10.0, 30.0]]],
+        word_results=(
+            [("Fireball", 0.99, [[10.0, 10.0], [80.0, 10.0], [80.0, 30.0], [10.0, 30.0]])],
+        ),
+    )
+    lines_ok = OnnxLatinTextRecognizer._unpack_output(out_valid, TextProvenance.OCR_PASS1)
+    assert len(lines_ok) == 1
+    assert len(lines_ok[0].words) == 1
+    assert lines_ok[0].words[0].text == "Fireball"
+    assert lines_ok[0].words[0].confidence == pytest.approx(0.99)
+    assert lines_ok[0].words[0].bbox.x1 == pytest.approx(80.0)

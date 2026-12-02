@@ -229,7 +229,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Target wall-clock budget in minutes.",
     )
     p_colab.add_argument("--transport", choices=["ssh", "drive"], default="ssh")
-    p_colab.add_argument("--ref", default="v2.2.0", help="flip2pdf git tag/branch for Colab VM.")
+    p_colab.add_argument("--ref", default="v2.2.1", help="flip2pdf git tag/branch for Colab VM.")
     p_colab.add_argument("--lang", default="en", help="Default language hint (en, pt-BR).")
     p_colab.add_argument("--optimize", action="store_true", help="Run lossless PDF optimizer.")
     p_colab.add_argument("--generate-toc", action="store_true", help="Build TOC if absent.")

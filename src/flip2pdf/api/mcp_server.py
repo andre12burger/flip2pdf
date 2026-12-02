@@ -90,7 +90,7 @@ class ColabRunBatchRequest(BaseModel):
     optimize: bool = True
     generate_toc: bool = False
     transport: ColabTransport = "ssh"
-    flip2pdf_ref: str = "v2.2.0"
+    flip2pdf_ref: str = "v2.2.1"
     max_files: int = Field(default=0, ge=0)
     dry_run: bool = True
 
@@ -271,7 +271,7 @@ async def flip2pdf_colab_run_batch(
     optimize: bool = True,
     generate_toc: bool = False,
     transport: ColabTransport = "ssh",
-    flip2pdf_ref: str = "v2.2.0",
+    flip2pdf_ref: str = "v2.2.1",
     max_files: int = 0,
     dry_run: bool = True,
 ) -> dict[str, Any]:

@@ -278,7 +278,7 @@ class ColabBridgeService:
         self,
         session_name: str,
         *,
-        flip2pdf_ref: str = "v2.2.0",
+        flip2pdf_ref: str = "v2.2.1",
     ) -> None:
         """Install flip2pdf[colab] + onnxruntime-gpu and verify CUDAExecutionProvider."""
         pkg = f"flip2pdf[colab] @ git+https://github.com/andre12burger/flip2pdf.git@{flip2pdf_ref}"
@@ -362,7 +362,7 @@ class ColabBridgeService:
         input_dir: Path,
         output_dir: Path,
         *,
-        flip2pdf_ref: str = "v2.2.0",
+        flip2pdf_ref: str = "v2.2.1",
         default_language: str = "en",
         optimize: bool = True,
         generate_toc: bool = False,
@@ -546,7 +546,7 @@ class ColabBridgeService:
         output_dir: Path,
         *,
         transport: ColabTransport = "ssh",
-        flip2pdf_ref: str = "v2.2.0",
+        flip2pdf_ref: str = "v2.2.1",
         default_language: str = "en",
         optimize: bool = True,
         generate_toc: bool = False,

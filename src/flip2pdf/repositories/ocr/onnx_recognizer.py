@@ -138,12 +138,13 @@ class OnnxLatinTextRecognizer:
             )
 
             words: list[WordNode] = []
-            if (
-                idx < len(word_results)
-                and word_results[idx] is not None
-                and len(word_results[idx]) > 0
-            ):
-                for item in word_results[idx]:
+            raw_line_words = (
+                word_results[idx]
+                if len(word_results) == len(txts) and idx < len(word_results)
+                else None
+            )
+            if isinstance(raw_line_words, (list, tuple)) and len(raw_line_words) > 0:
+                for item in raw_line_words:
                     if not isinstance(item, (list, tuple)) or len(item) < 3:
                         continue
                     w_txt = str(item[0] or "").strip()

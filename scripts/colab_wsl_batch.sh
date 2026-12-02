@@ -110,7 +110,20 @@ queue_path = os.environ.get("QUEUE_PATH", "").strip()
 if queue_path:
     cmd.extend(["--queue", queue_path])
 
-subprocess.run(cmd, check=True)
+with subprocess.Popen(
+    cmd,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    text=True,
+    bufsize=1,
+) as proc:
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    rc = proc.wait()
+
+if rc != 0:
+    raise SystemExit(rc)
 PY
 
 echo "[wsl-colab] Batch execution finished." >&2

@@ -44,6 +44,7 @@ from flip2pdf.repositories.ocr.onnx_runtime import (
     select_onnx_providers,
 )
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions
+from flip2pdf.services import batch_worker as batch_worker_mod
 from flip2pdf.services.batch_worker import BatchOptions, BatchWorkerService
 from flip2pdf.services.export_service import ExportService
 from flip2pdf.services.pdf_repair_service import RepairReport
@@ -534,3 +535,49 @@ def test_colab_wsl_batch_script_is_valid() -> None:
         "trap cleanup EXIT",
     ):
         assert token in text
+
+
+@pytest.mark.asyncio
+async def test_batch_worker_avoids_prehashing_non_done_or_beyond_max_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    stage_dir = tmp_path / "stage"
+    in_dir.mkdir(parents=True)
+    for idx in range(1, 5):
+        (in_dir / f"0{idx}.pdf").write_bytes(f"%PDF-1.4\n%file{idx}\n".encode("ascii"))
+
+    hashed_paths: list[Path] = []
+    orig_sha256 = batch_worker_mod._sha256_file
+
+    def _spy_sha256(path: Path) -> str:
+        hashed_paths.append(path)
+        return orig_sha256(path)
+
+    monkeypatch.setattr(batch_worker_mod, "_sha256_file", _spy_sha256)
+
+    worker = BatchWorkerService(repair_service=_FakeRepairService())
+    opts = BatchOptions(
+        input_dir=in_dir,
+        output_dir=out_dir,
+        staging_dir=stage_dir,
+        manifest_path=out_dir / "manifest.json",
+    )
+
+    rep1 = await worker.run(opts.model_copy(update={"max_files": 2}))
+    assert rep1.processed == 2
+    assert len(hashed_paths) == 2
+    assert all(p.is_relative_to(stage_dir) for p in hashed_paths)
+
+    hashed_paths.clear()
+    rep2 = await worker.run(opts.model_copy(update={"max_files": 1}))
+    assert rep2.processed == 1
+    assert rep2.skipped == 2
+    assert hashed_paths == [
+        in_dir / "01.pdf",
+        in_dir / "02.pdf",
+        next(p for p in hashed_paths if p.is_relative_to(stage_dir)),
+    ]
+    assert not any(p.name == "04.pdf" for p in hashed_paths)

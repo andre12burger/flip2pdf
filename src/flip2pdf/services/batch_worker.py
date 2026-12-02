@@ -170,27 +170,29 @@ class BatchWorkerService:
         skipped_count = 0
 
         for item, norm_rel, src_pdf, dst_pdf in discovered:
+            if options.max_files > 0 and len(pending) >= options.max_files:
+                break
+
             existing = entries.get(norm_rel)
-            in_sha = await asyncio.to_thread(_sha256_file, src_pdf) if src_pdf.is_file() else ""
+            in_sha = ""
             if (
                 not options.force
                 and existing is not None
                 and existing.status == BatchItemStatus.DONE
-                and in_sha
-                and existing.input_sha256 == in_sha
+                and existing.input_sha256
                 and dst_pdf.is_file()
+                and src_pdf.is_file()
             ):
-                skipped_count += 1
-                run_items.append(
-                    existing.model_copy(
-                        update={"status": BatchItemStatus.SKIPPED, "updated_at": _utc_now_iso()}
+                in_sha = await asyncio.to_thread(_sha256_file, src_pdf)
+                if existing.input_sha256 == in_sha:
+                    skipped_count += 1
+                    run_items.append(
+                        existing.model_copy(
+                            update={"status": BatchItemStatus.SKIPPED, "updated_at": _utc_now_iso()}
+                        )
                     )
-                )
-                continue
+                    continue
             pending.append((item, norm_rel, src_pdf, dst_pdf, in_sha))
-
-        if options.max_files > 0:
-            pending = pending[: options.max_files]
 
         if options.dry_run:
             for item, norm_rel, _src_pdf, dst_pdf, in_sha in pending:
@@ -262,6 +264,8 @@ class BatchWorkerService:
                 staged_ir = (item_stage / f"{Path(norm_rel).stem}.ir.json") if needs_ir else None
 
                 await asyncio.to_thread(_atomic_copy_file, src_pdf, staged_in, ".stage_in_")
+                if not in_sha:
+                    in_sha = await asyncio.to_thread(_sha256_file, staged_in)
 
                 opt_opts = OptimizeOptions(
                     generate_toc=options.generate_toc,

@@ -114,3 +114,14 @@ You can trigger and monitor Colab GPU runs directly from a headless Linux/WSL te
 
 > [!NOTE]
 > The script provisions a named GPU session (`colab new -s ... --gpu L4`), mounts Google Drive (`colab drivemount`), installs `flip2pdf[colab]` + `onnxruntime-gpu`, verifies `CUDAExecutionProvider`, runs `flip2pdf batch-run` via `colab exec --timeout 0`, and stops the session automatically on exit (`colab stop -s ...`; set `AUTO_STOP=0` to keep the runtime alive).
+
+
+---
+
+## Adaptive GPU Planning, Parallel Sharding & Zero-Touch SSH (`v2.2.0`)
+
+`flip2pdf` can predict workload runtime/cost and eliminate interactive Drive mount `/dev/tty` prompts:
+
+- **Adaptive Planner (`flip2pdf batch-plan` / `flip2pdf_plan_batch`):** estimates pages, wall-clock duration, and Compute Units across GPU tiers (`T4`, `L4`, `G4`, `A100`), chooses GPU fallback order (`balanced`, `speed`, `economy`), and balances pending items into `K` shards via LPT bin-packing.
+- **Zero-Touch Bridge (`flip2pdf colab-run --transport ssh` / `flip2pdf_colab_run_batch`):** provisions GPUs in WSL2 via `google-colab-cli`, auto-provisions an Ed25519 key in `~/.ssh/id_ed25519`, transfers each PDF via `scp` over `colab ssh --proxy-mode`, repairs with CUDA on Colab, writes outputs atomically back, stops all sessions in `finally:`, and merges shard manifests via `batch-merge-manifests`.
+- **Parallel Drive Mode (`scripts/colab_wsl_parallel.sh`):** for workflows already stored on Google Drive when running inside an interactive WSL TTY (`MAX_WORKERS=2`, `POLICY=balanced`).

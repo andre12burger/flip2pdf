@@ -12,6 +12,8 @@ from typing import Any
 import pymupdf
 
 from flip2pdf.api.progress import BatchProgressReporter
+from flip2pdf.domain.batch import merge_shard_manifests
+from flip2pdf.domain.planner import GpuTier
 from flip2pdf.main import build_container, fetch_and_build_searchable_pdf
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions
 from flip2pdf.services.batch_worker import BatchOptions
@@ -152,6 +154,101 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Disable stderr progress bar output during batch-run.",
     )
 
+    p_plan = sub.add_parser(
+        "batch-plan",
+        help="Estimate duration/CU, pick GPU fallback order, and emit balanced parallel shards.",
+    )
+    p_plan.add_argument("--input-dir", required=True, help="Root directory containing input PDFs.")
+    p_plan.add_argument("--output-dir", required=True, help="Destination root directory.")
+    p_plan.add_argument("--queue", default="", help="Optional batch queue JSON file.")
+    p_plan.add_argument("--manifest", default="", help="Optional existing manifest.json.")
+    p_plan.add_argument(
+        "--policy",
+        choices=["balanced", "speed", "economy"],
+        default="balanced",
+        help="GPU and worker scaling policy.",
+    )
+    p_plan.add_argument(
+        "--max-workers",
+        type=int,
+        default=2,
+        help="Maximum parallel Colab workers/shards.",
+    )
+    p_plan.add_argument(
+        "--target-minutes",
+        type=float,
+        default=90.0,
+        help="Target wall-clock budget in minutes for worker scaling.",
+    )
+    p_plan.add_argument("--no-deep-check", action="store_true", help="Plan for --no-deep-check.")
+    p_plan.add_argument("--no-save-ir", action="store_true", help="Plan for --no-save-ir.")
+    p_plan.add_argument("--max-files", type=int, default=0, help="Limit pending items planned.")
+    p_plan.add_argument(
+        "--eligible-gpus",
+        default="",
+        help="Optional comma-separated GPU allowlist (e.g. A100,L4,T4).",
+    )
+    p_plan.add_argument(
+        "--shards-dir",
+        default="",
+        help="When set, write shard_<k>.json queue files atomically into this directory.",
+    )
+    p_plan.add_argument(
+        "--session-prefix",
+        default="flip2pdf-s",
+        help="Prefix used when naming shard Colab sessions.",
+    )
+
+    p_merge = sub.add_parser(
+        "batch-merge-manifests",
+        help="Merge parallel shard manifest JSON files back into a unified manifest.json.",
+    )
+    p_merge.add_argument("--input-dir", required=True, help="Batch input root directory.")
+    p_merge.add_argument("--output-dir", required=True, help="Batch output root directory.")
+    p_merge.add_argument("--base-manifest", required=True, help="Target merged manifest.json.")
+    p_merge.add_argument("shards", nargs="+", help="Shard manifest JSON paths to merge.")
+
+    p_colab = sub.add_parser(
+        "colab-run",
+        help="Zero-touch WSL2/Colab execution over SSH/SCP with adaptive GPU fallback & sharding.",
+    )
+    p_colab.add_argument("--input-dir", required=True, help="Local root directory of input PDFs.")
+    p_colab.add_argument("--output-dir", required=True, help="Local root directory for outputs.")
+    p_colab.add_argument("--queue", default="", help="Optional batch queue JSON file.")
+    p_colab.add_argument(
+        "--policy",
+        choices=["balanced", "speed", "economy"],
+        default="balanced",
+        help="GPU and sharding policy.",
+    )
+    p_colab.add_argument("--max-workers", type=int, default=2, help="Max parallel Colab GPUs.")
+    p_colab.add_argument(
+        "--target-minutes",
+        type=float,
+        default=90.0,
+        help="Target wall-clock budget in minutes.",
+    )
+    p_colab.add_argument("--transport", choices=["ssh", "drive"], default="ssh")
+    p_colab.add_argument("--ref", default="v2.2.0", help="flip2pdf git tag/branch for Colab VM.")
+    p_colab.add_argument("--lang", default="en", help="Default language hint (en, pt-BR).")
+    p_colab.add_argument("--optimize", action="store_true", help="Run lossless PDF optimizer.")
+    p_colab.add_argument("--generate-toc", action="store_true", help="Build TOC if absent.")
+    p_colab.add_argument(
+        "--compress-images", action="store_true", help="Opt-in bitmap compression."
+    )
+    p_colab.add_argument("--no-deep-check", action="store_true", help="Skip DBNet recall pass.")
+    p_colab.add_argument("--no-save-ir", action="store_true", help="Skip saving DocumentIR.")
+    p_colab.add_argument("--compress-ir", action="store_true", help="Compress IR to .ir.json.gz.")
+    p_colab.add_argument("--max-files", type=int, default=0, help="Limit pending files.")
+    p_colab.add_argument(
+        "--eligible-gpus",
+        default="",
+        help="Optional comma-separated GPU allowlist (e.g. A100,L4,T4).",
+    )
+    p_colab.add_argument(
+        "--dry-run", action="store_true", help="Emit plan & status without running."
+    )
+
     sub.add_parser("mcp", help="Run flip2pdf MCP v2 server over stdio.")
     return parser
 
@@ -273,7 +370,102 @@ async def _run_async(args: argparse.Namespace) -> int:
         print(json.dumps(summary.model_dump(), indent=2, ensure_ascii=False))
         return 0
 
+    if args.command == "batch-plan":
+        eligible = _parse_eligible_gpus(args.eligible_gpus)
+        plan = await asyncio.to_thread(
+            container.batch_planner.plan,
+            Path(args.input_dir),
+            Path(args.output_dir),
+            queue_path=Path(args.queue) if args.queue else None,
+            manifest_path=Path(args.manifest) if args.manifest else None,
+            policy=args.policy,
+            max_workers=int(args.max_workers),
+            target_minutes=float(args.target_minutes),
+            deep_check=not args.no_deep_check,
+            save_ir=not args.no_save_ir,
+            max_files=int(args.max_files),
+            eligible_gpus=eligible,
+            session_prefix=args.session_prefix,
+        )
+        if args.shards_dir:
+            plan = await asyncio.to_thread(
+                container.batch_planner.write_shard_queues, plan, Path(args.shards_dir)
+            )
+        print(json.dumps(plan.model_dump(), indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "batch-merge-manifests":
+        merged = await asyncio.to_thread(
+            merge_shard_manifests,
+            Path(args.base_manifest),
+            [Path(p) for p in args.shards],
+            Path(args.input_dir),
+            Path(args.output_dir),
+        )
+        print(
+            json.dumps(
+                {
+                    "manifest_path": str(Path(args.base_manifest).resolve()),
+                    "total_entries": len(merged.entries),
+                    "updated_at": merged.updated_at,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    if args.command == "colab-run":
+        eligible = _parse_eligible_gpus(args.eligible_gpus)
+        in_dir = Path(args.input_dir)
+        out_dir = Path(args.output_dir)
+        plan = await asyncio.to_thread(
+            container.batch_planner.plan,
+            in_dir,
+            out_dir,
+            queue_path=Path(args.queue) if args.queue else None,
+            policy=args.policy,
+            max_workers=int(args.max_workers),
+            target_minutes=float(args.target_minutes),
+            deep_check=not args.no_deep_check,
+            save_ir=not args.no_save_ir,
+            max_files=int(args.max_files),
+            eligible_gpus=eligible,
+        )
+        report = await container.colab_bridge.run_plan(
+            plan,
+            in_dir,
+            out_dir,
+            transport=args.transport,
+            flip2pdf_ref=args.ref,
+            default_language=args.lang,
+            optimize=bool(args.optimize),
+            generate_toc=bool(args.generate_toc),
+            compress_images=bool(args.compress_images),
+            compress_ir=bool(args.compress_ir),
+            dry_run=bool(args.dry_run),
+        )
+        status = await container.colab_bridge.get_status()
+        print(
+            json.dumps(
+                {
+                    "colab_status": status.model_dump(),
+                    "plan": plan.model_dump(),
+                    "run": report.model_dump(),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
     return 0
+
+
+def _parse_eligible_gpus(raw: str) -> tuple[GpuTier, ...] | None:
+    valid: dict[str, GpuTier] = {"T4": "T4", "L4": "L4", "G4": "G4", "A100": "A100"}
+    parts = [valid[tok.strip().upper()] for tok in raw.split(",") if tok.strip().upper() in valid]
+    return tuple(parts) if parts else None
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -6,6 +6,8 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -35,6 +37,8 @@ class BatchQueueItem(BaseModel):
     file_id: str | None = None
     language: str | None = None
     reason: str | None = None
+    pages: int | None = Field(default=None, ge=0)
+    size_bytes: int | None = Field(default=None, ge=0)
 
 
 class BatchManifestEntry(BaseModel):
@@ -194,3 +198,47 @@ def save_manifest_atomic(manifest: BatchManifest, path: Path) -> None:
     """Persist a BatchManifest atomically as UTF-8 JSON."""
     payload = manifest.model_dump_json(indent=2).encode("utf-8")
     atomic_write_bytes(path, payload, prefix=".manifest_")
+
+
+_STATUS_PRECEDENCE: dict[BatchItemStatus, int] = {
+    BatchItemStatus.DONE: 4,
+    BatchItemStatus.FAILED: 3,
+    BatchItemStatus.SKIPPED: 2,
+    BatchItemStatus.PENDING: 1,
+}
+
+
+def merge_shard_manifests(
+    base_manifest_path: Path,
+    shard_manifest_paths: Sequence[Path],
+    input_dir: Path,
+    output_dir: Path,
+) -> BatchManifest:
+    """Merge shard manifests into a base manifest with deterministic status precedence."""
+    base = load_manifest(base_manifest_path, input_dir, output_dir)
+    merged: dict[str, BatchManifestEntry] = dict(base.entries)
+
+    for shard_path in shard_manifest_paths:
+        if not shard_path.is_file():
+            continue
+        shard = load_manifest(shard_path, input_dir, output_dir)
+        for key, candidate in shard.entries.items():
+            current = merged.get(key)
+            if current is None:
+                merged[key] = candidate
+                continue
+            cand_rank = _STATUS_PRECEDENCE.get(candidate.status, 0)
+            curr_rank = _STATUS_PRECEDENCE.get(current.status, 0)
+            if cand_rank > curr_rank or (
+                cand_rank == curr_rank and candidate.updated_at > current.updated_at
+            ):
+                merged[key] = candidate
+
+    combined = BatchManifest(
+        input_dir=str(input_dir.resolve()),
+        output_dir=str(output_dir.resolve()),
+        updated_at=datetime.now(UTC).isoformat(),
+        entries=merged,
+    )
+    save_manifest_atomic(combined, base_manifest_path)
+    return combined

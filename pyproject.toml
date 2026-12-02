@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flip2pdf"
-version = "2.1.1"
+version = "2.2.0"
 description = "Declarative Document IR PDF optimizer, surgical OCR repair engine, flipbook fetcher, multi-format exporter (JSON/Markdown/HTML/XML), and MCP v2 server."
 readme = "README.md"
 requires-python = ">=3.12"

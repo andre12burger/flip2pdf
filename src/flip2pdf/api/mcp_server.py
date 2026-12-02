@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -10,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 import pymupdf
 from pydantic import BaseModel, ConfigDict, Field
 
+from flip2pdf.domain.batch import atomic_write_bytes
+from flip2pdf.domain.planner import ColabTransport, GpuPolicy
 from flip2pdf.main import build_container, fetch_and_build_searchable_pdf
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions
 from flip2pdf.services.text_postprocessor import load_glossary
@@ -48,7 +51,48 @@ class RepairPdfRequest(BaseModel):
     language: str = "en"
     optimize: bool = False
     generate_toc: bool = False
+    deep_check: bool = True
     save_ir: bool = False
+    compress_ir: bool = False
+
+
+class PlanBatchRequest(BaseModel):
+    """Validated arguments for planning GPU tiers and LPT shards for a batch job."""
+
+    model_config = ConfigDict(frozen=True)
+
+    input_dir: str
+    output_dir: str
+    queue_path: str | None = None
+    policy: GpuPolicy = "balanced"
+    max_workers: int = Field(default=2, ge=1, le=8)
+    target_minutes: float = Field(default=90.0, gt=0.0)
+    deep_check: bool = True
+    save_ir: bool = True
+    max_files: int = Field(default=0, ge=0)
+    shards_dir: str | None = None
+
+
+class ColabRunBatchRequest(BaseModel):
+    """Validated arguments for headless Windows -> WSL2 Colab batch execution."""
+
+    model_config = ConfigDict(frozen=True)
+
+    input_dir: str
+    output_dir: str
+    queue_path: str | None = None
+    policy: GpuPolicy = "balanced"
+    max_workers: int = Field(default=2, ge=1, le=8)
+    target_minutes: float = Field(default=90.0, gt=0.0)
+    deep_check: bool = True
+    save_ir: bool = True
+    compress_ir: bool = True
+    optimize: bool = True
+    generate_toc: bool = False
+    transport: ColabTransport = "ssh"
+    flip2pdf_ref: str = "v2.2.0"
+    max_files: int = Field(default=0, ge=0)
+    dry_run: bool = True
 
 
 class FetchFlipbookRequest(BaseModel):
@@ -122,7 +166,9 @@ async def flip2pdf_repair_pdf(
     language: str = "en",
     optimize: bool = False,
     generate_toc: bool = False,
+    deep_check: bool = True,
     save_ir: bool = False,
+    compress_ir: bool = False,
 ) -> dict[str, Any]:
     """Classify pages and surgically repair/inject lossless OCR Unicode text layers."""
     req = RepairPdfRequest(
@@ -131,7 +177,9 @@ async def flip2pdf_repair_pdf(
         language=language,
         optimize=optimize,
         generate_toc=generate_toc,
+        deep_check=deep_check,
         save_ir=save_ir,
+        compress_ir=compress_ir,
     )
     out_p = Path(req.output_path)
     ir_p = out_p.with_suffix(".ir.json") if req.save_ir else None
@@ -140,12 +188,137 @@ async def flip2pdf_repair_pdf(
         src_pdf=Path(req.pdf_path),
         dst_pdf=out_p,
         language=req.language,
+        deep_check=req.deep_check,
         optimize=req.optimize,
         optimize_options=OptimizeOptions(generate_toc=req.generate_toc),
         save_ir_path=ir_p,
         glossary=glossary,
     )
-    return rep.model_dump()
+    payload = rep.model_dump()
+    if req.save_ir and req.compress_ir and ir_p is not None and ir_p.is_file():
+        gz_path = out_p.with_suffix(".ir.json.gz")
+        raw_bytes = await asyncio.to_thread(ir_p.read_bytes)
+        gz_bytes = await asyncio.to_thread(gzip.compress, raw_bytes, 6)
+        await asyncio.to_thread(atomic_write_bytes, gz_path, gz_bytes, ".ir_gz_")
+        await asyncio.to_thread(ir_p.unlink, True)
+        payload["ir_path"] = str(gz_path.resolve())
+    return payload
+
+
+@mcp.tool()
+async def flip2pdf_plan_batch(
+    input_dir: str,
+    output_dir: str,
+    queue_path: str | None = None,
+    policy: GpuPolicy = "balanced",
+    max_workers: int = 2,
+    target_minutes: float = 90.0,
+    deep_check: bool = True,
+    save_ir: bool = True,
+    max_files: int = 0,
+    shards_dir: str | None = None,
+) -> dict[str, Any]:
+    """Estimate PDF workload duration/cost, pick GPU tiers, and emit LPT parallel shards."""
+    req = PlanBatchRequest(
+        input_dir=input_dir,
+        output_dir=output_dir,
+        queue_path=queue_path,
+        policy=policy,
+        max_workers=max_workers,
+        target_minutes=target_minutes,
+        deep_check=deep_check,
+        save_ir=save_ir,
+        max_files=max_files,
+        shards_dir=shards_dir,
+    )
+    plan = await asyncio.to_thread(
+        _container.batch_planner.plan,
+        Path(req.input_dir),
+        Path(req.output_dir),
+        queue_path=Path(req.queue_path) if req.queue_path else None,
+        policy=req.policy,
+        max_workers=req.max_workers,
+        target_minutes=req.target_minutes,
+        deep_check=req.deep_check,
+        save_ir=req.save_ir,
+        max_files=req.max_files,
+    )
+    if req.shards_dir:
+        plan = await asyncio.to_thread(
+            _container.batch_planner.write_shard_queues, plan, Path(req.shards_dir)
+        )
+    return plan.model_dump()
+
+
+@mcp.tool()
+async def flip2pdf_colab_status() -> dict[str, Any]:
+    """Check non-interactive Google Colab CLI auth state, sessions, and Compute Units."""
+    status = await _container.colab_bridge.get_status()
+    return status.model_dump()
+
+
+@mcp.tool()
+async def flip2pdf_colab_run_batch(
+    input_dir: str,
+    output_dir: str,
+    queue_path: str | None = None,
+    policy: GpuPolicy = "balanced",
+    max_workers: int = 2,
+    target_minutes: float = 90.0,
+    deep_check: bool = True,
+    save_ir: bool = True,
+    compress_ir: bool = True,
+    optimize: bool = True,
+    generate_toc: bool = False,
+    transport: ColabTransport = "ssh",
+    flip2pdf_ref: str = "v2.2.0",
+    max_files: int = 0,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Plan and execute a zero-touch parallel Colab GPU batch over SSH/SCP."""
+    req = ColabRunBatchRequest(
+        input_dir=input_dir,
+        output_dir=output_dir,
+        queue_path=queue_path,
+        policy=policy,
+        max_workers=max_workers,
+        target_minutes=target_minutes,
+        deep_check=deep_check,
+        save_ir=save_ir,
+        compress_ir=compress_ir,
+        optimize=optimize,
+        generate_toc=generate_toc,
+        transport=transport,
+        flip2pdf_ref=flip2pdf_ref,
+        max_files=max_files,
+        dry_run=dry_run,
+    )
+    in_dir = Path(req.input_dir)
+    out_dir = Path(req.output_dir)
+    plan = await asyncio.to_thread(
+        _container.batch_planner.plan,
+        in_dir,
+        out_dir,
+        queue_path=Path(req.queue_path) if req.queue_path else None,
+        policy=req.policy,
+        max_workers=req.max_workers,
+        target_minutes=req.target_minutes,
+        deep_check=req.deep_check,
+        save_ir=req.save_ir,
+        max_files=req.max_files,
+    )
+    report = await _container.colab_bridge.run_plan(
+        plan,
+        in_dir,
+        out_dir,
+        transport=req.transport,
+        flip2pdf_ref=req.flip2pdf_ref,
+        optimize=req.optimize,
+        generate_toc=req.generate_toc,
+        compress_ir=req.compress_ir,
+        dry_run=req.dry_run,
+    )
+    return {"plan": plan.model_dump(), "run": report.model_dump()}
 
 
 @mcp.tool()

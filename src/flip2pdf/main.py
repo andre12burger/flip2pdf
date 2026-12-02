@@ -42,8 +42,10 @@ from flip2pdf.repositories.ocr.winrt_recognizer import WinRtTextRecognizer
 from flip2pdf.repositories.pdf.asset_extractor import AssetExtractor
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions, PdfOptimizer
 from flip2pdf.repositories.pdf.surgical_emitter import SurgicalPdfEmitter
+from flip2pdf.services.batch_planner import BatchPlannerService
 from flip2pdf.services.batch_worker import BatchWorkerService
 from flip2pdf.services.cascade_ocr import CascadeOcrService
+from flip2pdf.services.colab_bridge import ColabBridgeService
 from flip2pdf.services.export_service import ExportService
 from flip2pdf.services.pdf_repair_service import PdfRepairService
 from flip2pdf.services.pipeline_orchestrator import PipelineResult, StreamingPipelineOrchestrator
@@ -65,6 +67,8 @@ class AppContainer:
     repair_service: PdfRepairService
     export_service: ExportService
     batch_worker: BatchWorkerService
+    batch_planner: BatchPlannerService
+    colab_bridge: ColabBridgeService
     http_fetcher: ResilientHttpFetcher
 
 
@@ -116,6 +120,8 @@ def build_container(settings: Flip2PdfSettings | None = None) -> AppContainer:
         repair_service=repair_service,
         export_service=export_service,
     )
+    batch_planner = BatchPlannerService()
+    colab_bridge = ColabBridgeService()
     http_fetcher = ResilientHttpFetcher()
 
     return AppContainer(
@@ -130,6 +136,8 @@ def build_container(settings: Flip2PdfSettings | None = None) -> AppContainer:
         repair_service=repair_service,
         export_service=export_service,
         batch_worker=batch_worker,
+        batch_planner=batch_planner,
+        colab_bridge=colab_bridge,
         http_fetcher=http_fetcher,
     )
 

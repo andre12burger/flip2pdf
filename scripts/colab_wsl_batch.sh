@@ -8,6 +8,7 @@ set -euo pipefail
 
 SESSION_NAME="${SESSION_NAME:-flip2pdf-batch}"
 GPU_TYPE="${GPU_TYPE:-L4}"
+GPU_FALLBACK="${GPU_FALLBACK:-${GPU_TYPE}}"
 HIGH_MEM="${HIGH_MEM:-0}"
 MOUNT_DRIVE="${MOUNT_DRIVE:-1}"
 DRIVE_MOUNT_PATH="${DRIVE_MOUNT_PATH:-/content/drive}"
@@ -17,6 +18,7 @@ FLIP2PDF_REF="${FLIP2PDF_REF:-main}"
 INPUT_DIR="${INPUT_DIR:-/content/drive/MyDrive/flip2pdf/input}"
 OUTPUT_DIR="${OUTPUT_DIR:-/content/drive/MyDrive/flip2pdf/output}"
 QUEUE_PATH="${QUEUE_PATH:-}"
+MANIFEST_PATH="${MANIFEST_PATH:-}"
 STAGING_DIR="${STAGING_DIR:-/content/work}"
 AUTO_STOP="${AUTO_STOP:-1}"
 
@@ -34,13 +36,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-NEW_ARGS=(new -s "${SESSION_NAME}" --gpu "${GPU_TYPE}")
-if [[ "${HIGH_MEM}" == "1" ]]; then
-  NEW_ARGS+=(--high-mem)
+IFS=',' read -ra _GPU_LIST <<<"${GPU_FALLBACK}"
+ALLOCATED_GPU=""
+for _CAND_GPU in "${_GPU_LIST[@]}"; do
+  _CAND_GPU="$(echo "${_CAND_GPU}" | xargs)"
+  [[ -z "${_CAND_GPU}" ]] && continue
+  GPU_TYPE="${_CAND_GPU}"
+  NEW_ARGS=(new -s "${SESSION_NAME}" --gpu "${GPU_TYPE}")
+  if [[ "${HIGH_MEM}" == "1" && "${GPU_TYPE}" != "L4" ]]; then
+    NEW_ARGS+=(--high-mem)
+  fi
+  echo "[wsl-colab] Provisioning Colab session '${SESSION_NAME}' (gpu=${GPU_TYPE})..." >&2
+  if colab "${NEW_ARGS[@]}"; then
+    ALLOCATED_GPU="${GPU_TYPE}"
+    break
+  fi
+  echo "[wsl-colab] GPU '${GPU_TYPE}' unavailable; trying next fallback..." >&2
+done
+if [[ -z "${ALLOCATED_GPU}" ]]; then
+  echo "Error: Failed to provision any GPU from '${GPU_FALLBACK}'." >&2
+  exit 1
 fi
-
-echo "[wsl-colab] Provisioning Colab session '${SESSION_NAME}' (gpu=${GPU_TYPE})..." >&2
-colab "${NEW_ARGS[@]}"
 
 if [[ "${MOUNT_DRIVE}" == "1" ]]; then
   echo "[wsl-colab] Mounting Google Drive at '${DRIVE_MOUNT_PATH}'..." >&2
@@ -91,7 +107,8 @@ colab exec -s "${SESSION_NAME}" --timeout 0 \
   --env "STAGING_DIR=${STAGING_DIR}" \
   --env "LANGUAGE=${LANGUAGE}" \
   --env "MAX_FILES=${MAX_FILES}" \
-  --env "QUEUE_PATH=${QUEUE_PATH}" <<'PY'
+  --env "QUEUE_PATH=${QUEUE_PATH}" \
+  --env "MANIFEST_PATH=${MANIFEST_PATH}" <<'PY'
 import os
 import subprocess
 
@@ -109,6 +126,9 @@ cmd = [
 queue_path = os.environ.get("QUEUE_PATH", "").strip()
 if queue_path:
     cmd.extend(["--queue", queue_path])
+manifest_path = os.environ.get("MANIFEST_PATH", "").strip()
+if manifest_path:
+    cmd.extend(["--manifest", manifest_path])
 
 with subprocess.Popen(
     cmd,

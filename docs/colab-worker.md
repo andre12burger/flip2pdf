@@ -75,3 +75,42 @@ Open [notebooks/colab_batch_worker.ipynb](../notebooks/colab_batch_worker.ipynb)
 2. Mounts Google Drive and exposes all flags via Colab `#@param` fields.
 3. Confirms `CUDAExecutionProvider` is active before starting OCR.
 4. Streams `flip2pdf batch-run` output live inside a `try ... finally` guard that invokes `google.colab.runtime.unassign()` when `AUTO_UNASSIGN_RUNTIME=True`, preventing idle GPU charges if a batch finishes early or fails.
+
+
+---
+
+## Live Progress & Non-TTY Output (`tqdm`)
+
+`flip2pdf batch-run` renders live batch progress to **`stderr`** (keeping **`stdout`** strictly reserved for final JSON summary output):
+
+- **Interactive TTY:** displays a `tqdm` progress bar showing current file, completed/failed counts, and average seconds per page (`s/p`).
+- **Non-TTY / Colab / WSL Pipes:** emits clean single-line status updates (`[batch 3/100] done ... eta=...`) without carriage-return (`\r`) redraw noise.
+- Pass `--no-progress` to disable progress lines altogether.
+
+---
+
+## Headless Colab Runs via WSL + `google-colab-cli`
+
+You can trigger and monitor Colab GPU runs directly from a headless Linux/WSL terminal without keeping a browser tab open, saving local RAM/CPU:
+
+1. **Ensure a Linux WSL distro (e.g. `Ubuntu-24.04`) is installed on Windows:**
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+2. **Inside WSL/Linux, install `google-colab-cli` and complete first-time OAuth2 sign-in:**
+   ```bash
+   pip install --upgrade google-colab-cli
+   colab sessions   # triggers first-time Google OAuth2 prompt (or use --auth adc)
+   ```
+3. **Launch [`scripts/colab_wsl_batch.sh`](../scripts/colab_wsl_batch.sh) with your Drive paths:**
+   ```bash
+   GPU_TYPE=L4 \
+   INPUT_DIR="/content/drive/MyDrive/Library/Input" \
+   OUTPUT_DIR="/content/drive/MyDrive/Library/Repaired" \
+   QUEUE_PATH="/content/drive/MyDrive/Library/colab_queue.json" \
+   MAX_FILES=100 \
+   bash scripts/colab_wsl_batch.sh
+   ```
+
+> [!NOTE]
+> The script provisions a named GPU session (`colab new -s ... --gpu L4`), mounts Google Drive (`colab drivemount`), installs `flip2pdf[colab]` + `onnxruntime-gpu`, verifies `CUDAExecutionProvider`, runs `flip2pdf batch-run` via `colab exec --timeout 0`, and stops the session automatically on exit (`colab stop -s ...`; set `AUTO_STOP=0` to keep the runtime alive).

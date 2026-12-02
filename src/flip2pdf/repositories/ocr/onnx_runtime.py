@@ -12,6 +12,26 @@ from flip2pdf.domain.exceptions import OcrBackendError
 logger = structlog.get_logger(__name__)
 
 DevicePreference = Literal["auto", "cuda", "dml", "cpu"]
+_CUDA_PRELOADED = False
+
+
+def preload_cuda_runtime() -> bool:
+    """Invoke onnxruntime.preload_dlls() once when available to bind CUDA libraries."""
+    global _CUDA_PRELOADED
+    if _CUDA_PRELOADED:
+        return True
+    try:
+        import onnxruntime as ort
+
+        preload_fn = getattr(ort, "preload_dlls", None)
+        if callable(preload_fn):
+            preload_fn()
+            _CUDA_PRELOADED = True
+            logger.debug("onnx_cuda_dlls_preloaded")
+            return True
+    except Exception as exc:
+        logger.debug("onnx_cuda_preload_skipped", error=str(exc))
+    return False
 
 
 def get_available_onnx_providers() -> list[str]:
@@ -114,4 +134,7 @@ def resolve_rapid_engine_flags(
         available_providers=available_providers,
     )
     primary = selected[0] if selected else "CPUExecutionProvider"
-    return (primary == "CUDAExecutionProvider", primary == "DmlExecutionProvider")
+    use_cuda = primary == "CUDAExecutionProvider"
+    if use_cuda and available_providers is None:
+        preload_cuda_runtime()
+    return (use_cuda, primary == "DmlExecutionProvider")

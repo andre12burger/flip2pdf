@@ -6,6 +6,7 @@ import asyncio
 import io
 import re
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 import numpy as np
 import pikepdf
 import pymupdf
+import structlog
 from numpy.typing import NDArray
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,6 +43,7 @@ from flip2pdf.services.text_postprocessor import postprocess_spelling
 # Matches replacement chars, non-Latin CMap-leak scripts (e.g. Bengali/Gujarati), or control codes
 _CORRUPT_CHAR_RE = re.compile(r"[\ufffd\x00-\x08\x0b\x0c\x0e-\x1f\u0900-\u0dff]")
 _PM: Any = pymupdf
+logger = structlog.get_logger(__name__)
 
 
 class PageRepairSummary(BaseModel):
@@ -180,6 +183,7 @@ class PdfRepairService:
             words_before_map: dict[int, int] = {}
 
             for idx in selected:
+                page_t0 = time.perf_counter()
                 page = doc[idx]
                 pk_page = pk_src.pages[idx]
                 page_num = idx + 1
@@ -250,6 +254,7 @@ class PdfRepairService:
                     clean_word_threshold=self._settings.clean_word_ratio_threshold,
                 )
 
+                rescue_words = 0
                 if page_class in {PageClass.VECTOR_CLEAN, PageClass.OCR_HEALTHY}:
                     if save_ir_path is not None and raw_words:
                         if img_rgb is None:
@@ -270,6 +275,7 @@ class PdfRepairService:
                                 page_class=PageClass.VECTOR_CLEAN,
                                 strip_mode=StripMode.NONE,
                             )
+                            rescue_words = cascade_res.page.metrics.rescue_words_added
                             clean_ir_page, _ = postprocess_spelling(
                                 cascade_res.page,
                                 language=language,
@@ -307,32 +313,42 @@ class PdfRepairService:
                                 strip_mode=StripMode.NONE,
                             )
                         )
-                    continue
+                else:
+                    if img_rgb is None:
+                        img_rgb = await asyncio.to_thread(_render_page_rgb, page, 180)
 
-                if img_rgb is None:
-                    img_rgb = await asyncio.to_thread(_render_page_rgb, page, 180)
+                    native_nodes: tuple[WordNode, ...] = ()
+                    if page_class == PageClass.HYBRID_GAPS:
+                        native_nodes = _raw_words_to_nodes(raw_words, TextProvenance.NATIVE_VECTOR)
 
-                native_nodes: tuple[WordNode, ...] = ()
-                if page_class == PageClass.HYBRID_GAPS:
-                    native_nodes = _raw_words_to_nodes(raw_words, TextProvenance.NATIVE_VECTOR)
+                    cascade_res = await self._cascade_ocr.process_page(
+                        image_rgb=img_rgb,
+                        page_number=page_num,
+                        width_pt=width_pt,
+                        height_pt=height_pt,
+                        language=language,
+                        rotation_deg=rot,
+                        native_words=native_nodes,
+                        page_class=page_class,
+                        strip_mode=strip_mode,
+                    )
+                    rescue_words = cascade_res.page.metrics.rescue_words_added
+                    final_page, _ = postprocess_spelling(
+                        cascade_res.page,
+                        language=language,
+                        glossary=glossary,
+                    )
+                    page_docs.append(final_page)
 
-                cascade_res = await self._cascade_ocr.process_page(
-                    image_rgb=img_rgb,
+                logger.info(
+                    "page_processed",
                     page_number=page_num,
-                    width_pt=width_pt,
-                    height_pt=height_pt,
-                    language=language,
-                    rotation_deg=rot,
-                    native_words=native_nodes,
-                    page_class=page_class,
-                    strip_mode=strip_mode,
+                    classification=page_class.value,
+                    strip_mode=strip_mode.value,
+                    elapsed_s=round(time.perf_counter() - page_t0, 3),
+                    words_before=len(raw_words),
+                    rescue_words=rescue_words,
                 )
-                final_page, _ = postprocess_spelling(
-                    cascade_res.page,
-                    language=language,
-                    glossary=glossary,
-                )
-                page_docs.append(final_page)
         finally:
             doc.close()
             pk_src.close()

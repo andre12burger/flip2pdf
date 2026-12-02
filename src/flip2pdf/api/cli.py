@@ -11,6 +11,7 @@ from typing import Any
 
 import pymupdf
 
+from flip2pdf.api.progress import BatchProgressReporter
 from flip2pdf.main import build_container, fetch_and_build_searchable_pdf
 from flip2pdf.repositories.pdf.optimizer import OptimizeOptions
 from flip2pdf.services.batch_worker import BatchOptions
@@ -145,6 +146,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List pending vs skipped items without running OCR or writing outputs.",
     )
+    p_batch.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="Disable stderr progress bar output during batch-run.",
+    )
 
     sub.add_parser("mcp", help="Run flip2pdf MCP v2 server over stdio.")
     return parser
@@ -262,7 +268,8 @@ async def _run_async(args: argparse.Namespace) -> int:
             dry_run=bool(args.dry_run),
             glossary=glossary,
         )
-        summary = await container.batch_worker.run(batch_opts)
+        with BatchProgressReporter(enabled=not args.no_progress and not args.dry_run) as reporter:
+            summary = await container.batch_worker.run(batch_opts, progress_callback=reporter)
         print(json.dumps(summary.model_dump(), indent=2, ensure_ascii=False))
         return 0
 

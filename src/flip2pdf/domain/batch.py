@@ -8,7 +8,7 @@ import re
 import tempfile
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -82,6 +82,24 @@ class BatchRunSummary(BaseModel):
     dry_run: bool = False
     elapsed_seconds: float = Field(default=0.0, ge=0.0)
     items: tuple[BatchManifestEntry, ...] = ()
+
+
+class BatchProgressEvent(BaseModel):
+    """Structured progress snapshot emitted by BatchWorkerService during a run."""
+
+    model_config = ConfigDict(frozen=True)
+
+    stage: Literal["start", "item_start", "item_done", "complete"]
+    index: int = Field(default=0, ge=0)
+    total: int = Field(default=0, ge=0)
+    relative_path: str = ""
+    status: BatchItemStatus | None = None
+    pages: int = Field(default=0, ge=0)
+    elapsed_seconds: float = Field(default=0.0, ge=0.0)
+    avg_sec_per_page: float = Field(default=0.0, ge=0.0)
+    done_count: int = Field(default=0, ge=0)
+    failed_count: int = Field(default=0, ge=0)
+    skipped_count: int = Field(default=0, ge=0)
 
 
 def validate_relative_batch_path(base_dir: Path, raw_rel_path: str) -> tuple[str, Path]:

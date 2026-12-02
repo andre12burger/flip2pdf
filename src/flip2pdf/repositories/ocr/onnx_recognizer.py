@@ -198,26 +198,26 @@ class OnnxLatinTextRecognizer:
         family = self._normalize_lang_family(language)
         engine = self._get_engine(family)
 
-        # First run fast full det+rec on the upscaled enhanced crop (returns accurate word boxes)
-        out = engine(crop_rgb, use_det=True, use_cls=False, use_rec=True, return_word_box=True)
-        lines = self._unpack_output(out, provenance=TextProvenance.OCR_RESCUE)
-
-        mapped_words: list[WordNode] = []
-        if lines:
-            for ln in lines:
-                for wd in ln.words:
-                    mapped_words.append(
-                        wd.model_copy(
-                            update={
-                                "bbox": crop_meta.map_to_page(
-                                    wd.bbox.x0, wd.bbox.y0, wd.bbox.x1, wd.bbox.y1
-                                )
-                            }
-                        )
+        # Compact single-line rescue crops skip DBNet det to avoid empty-det warnings
+        # and extra det overhead; multi-line crops run det+rec for word-level bboxes.
+        if int(crop_rgb.shape[0]) > 110:
+            out = engine(crop_rgb, use_det=True, use_cls=False, use_rec=True, return_word_box=True)
+            lines = self._unpack_output(out, provenance=TextProvenance.OCR_RESCUE)
+            if lines:
+                mapped_words = [
+                    wd.model_copy(
+                        update={
+                            "bbox": crop_meta.map_to_page(
+                                wd.bbox.x0, wd.bbox.y0, wd.bbox.x1, wd.bbox.y1
+                            )
+                        }
                     )
-            return tuple(mapped_words)
+                    for ln in lines
+                    for wd in ln.words
+                ]
+                return tuple(mapped_words)
 
-        # Fallback: single-line rec-only if det skipped a tight single-token crop
+        # Single-line recognition for compact crops or when det skipped a tight token
         rec_out = engine(crop_rgb, use_det=False, use_cls=False, use_rec=True)
         raw_txts = getattr(rec_out, "txts", None)
         raw_scores = getattr(rec_out, "scores", None)

@@ -7,7 +7,7 @@ import gzip
 import hashlib
 import shutil
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -20,6 +20,7 @@ from flip2pdf.domain.batch import (
     BatchItemStatus,
     BatchManifest,
     BatchManifestEntry,
+    BatchProgressEvent,
     BatchQueueItem,
     BatchRunSummary,
     atomic_write_bytes,
@@ -148,7 +149,11 @@ class BatchWorkerService:
             resolved.append((item, norm_rel, src_path, dst_pdf))
         return tuple(resolved)
 
-    async def run(self, options: BatchOptions) -> BatchRunSummary:
+    async def run(
+        self,
+        options: BatchOptions,
+        progress_callback: Callable[[BatchProgressEvent], None] | None = None,
+    ) -> BatchRunSummary:
         """Execute or dry-run a resumable batch job over an input directory or explicit queue."""
         t_start = time.perf_counter()
         manifest: BatchManifest = await asyncio.to_thread(
@@ -215,9 +220,31 @@ class BatchWorkerService:
 
         processed_count = 0
         failed_count = 0
+        total_pending = len(pending)
 
-        for item, norm_rel, src_pdf, dst_pdf, in_sha in pending:
+        if progress_callback is not None:
+            progress_callback(
+                BatchProgressEvent(
+                    stage="start",
+                    total=total_pending,
+                    skipped_count=skipped_count,
+                )
+            )
+
+        for idx, (item, norm_rel, src_pdf, dst_pdf, in_sha) in enumerate(pending, start=1):
             item_t0 = time.perf_counter()
+            if progress_callback is not None:
+                progress_callback(
+                    BatchProgressEvent(
+                        stage="item_start",
+                        index=idx,
+                        total=total_pending,
+                        relative_path=norm_rel,
+                        done_count=processed_count,
+                        failed_count=failed_count,
+                        skipped_count=skipped_count,
+                    )
+                )
             item_lang = item.language or options.language
             item_stage = options.staging_dir / f"item_{uuid4().hex[:12]}"
             entry: BatchManifestEntry
@@ -337,6 +364,42 @@ class BatchWorkerService:
             )
             await asyncio.to_thread(save_manifest_atomic, manifest, options.manifest_path)
 
+            if progress_callback is not None:
+                avg_per_page = (
+                    round(entry.elapsed_seconds / entry.total_pages, 3)
+                    if entry.total_pages > 0
+                    else 0.0
+                )
+                progress_callback(
+                    BatchProgressEvent(
+                        stage="item_done",
+                        index=idx,
+                        total=total_pending,
+                        relative_path=norm_rel,
+                        status=entry.status,
+                        pages=entry.total_pages,
+                        elapsed_seconds=entry.elapsed_seconds,
+                        avg_sec_per_page=avg_per_page,
+                        done_count=processed_count,
+                        failed_count=failed_count,
+                        skipped_count=skipped_count,
+                    )
+                )
+
+        total_elapsed = round(time.perf_counter() - t_start, 3)
+        if progress_callback is not None:
+            progress_callback(
+                BatchProgressEvent(
+                    stage="complete",
+                    index=total_pending,
+                    total=total_pending,
+                    elapsed_seconds=total_elapsed,
+                    done_count=processed_count,
+                    failed_count=failed_count,
+                    skipped_count=skipped_count,
+                )
+            )
+
         return BatchRunSummary(
             manifest_path=str(options.manifest_path.resolve()),
             total_discovered=len(discovered),
@@ -344,6 +407,6 @@ class BatchWorkerService:
             skipped=skipped_count,
             failed=failed_count,
             dry_run=False,
-            elapsed_seconds=round(time.perf_counter() - t_start, 3),
+            elapsed_seconds=total_elapsed,
             items=tuple(run_items),
         )

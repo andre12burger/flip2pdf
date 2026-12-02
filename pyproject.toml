@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flip2pdf"
-version = "2.0.1"
+version = "2.1.0"
 description = "Declarative Document IR PDF optimizer, surgical OCR repair engine, flipbook fetcher, multi-format exporter (JSON/Markdown/HTML/XML), and MCP v2 server."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -31,6 +31,7 @@ dependencies = [
     "structlog>=24.1",
     "opencv-python-headless>=4.9",
     "symspellpy>=6.7",
+    "tqdm>=4.66",
     "winrt-runtime>=2.0; sys_platform == 'win32'",
     "winrt-Windows.Foundation>=2.0; sys_platform == 'win32'",
     "winrt-Windows.Media.Ocr>=2.0; sys_platform == 'win32'",
@@ -46,7 +47,7 @@ ocr-fallback = ["rapidocr>=3.0", "rapidocr-onnxruntime>=1.2", "rapid-layout>=1.0
 directml = ["onnxruntime-directml>=1.20; sys_platform == 'win32'"]
 gpu-cuda = ["onnxruntime-gpu>=1.18"]
 gpu-dml = ["onnxruntime-directml>=1.18; sys_platform == 'win32'"]
-colab = ["onnxruntime-gpu>=1.18", "rapidocr>=3.0", "rapid-layout>=1.0"]
+colab = ["onnxruntime-gpu>=1.18", "rapidocr>=3.0", "rapid-layout>=1.0", "tqdm>=4.66"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
@@ -98,6 +99,7 @@ module = [
     "rapidocr_onnxruntime.*",
     "rapid_layout.*",
     "symspellpy.*",
+    "tqdm.*",
     "onnxruntime.*",
 ]
 ignore_missing_imports = true

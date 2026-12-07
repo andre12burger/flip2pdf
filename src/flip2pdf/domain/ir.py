@@ -85,6 +85,7 @@ class WordNode(BaseModel):
 
     text: str = Field(..., min_length=1)
     bbox: BBox
+    quad: tuple[tuple[float, float], ...] | None = None
     angle_deg: float = 0.0
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     provenance: TextProvenance

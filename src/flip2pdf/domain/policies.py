@@ -14,6 +14,9 @@ _EDGE_PUNCT = ".,;:!?()[]{}\"'«»—–-/|"
 _SUSPICIOUS_INNER_RE = re.compile(r"[@#$~^*_=<>\\|`]")
 _CJK_PUNCT_RE = re.compile(r"[（），。；：！？【】「」]")
 _CTRL_OR_QMARK_INNER_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]\?[A-Za-zÀ-ÖØ-öø-ÿ]|\ufffd")
+_CORRUPT_LOWER_UPPER_RUN_RE = re.compile(r"[a-zà-öø-ÿ][A-ZÀ-ÖØ-Þ]{3,}")
+_CORRUPT_UPPER_TAIL_LOWER_RE = re.compile(r"^[A-ZÀ-ÖØ-Þ]{2,}[a-rt-zà-öø-ÿ]$")
+_CORRUPT_AMP_SLASH_RE = re.compile(r"^&[A-Za-z0-9]+/[A-Za-z0-9]+")
 
 
 class RescueReason(StrEnum):
@@ -58,6 +61,29 @@ def is_suspicious_token(text: str) -> bool:
 
     # Suspicious repeated punctuation fused inside an alphanumeric word (e.g., "drag..on")
     return bool(re.search(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}[^\w\s'’-][A-Za-zÀ-ÖØ-öø-ÿ]{2,}", core))
+
+
+def is_corrupted_native_token(text: str) -> bool:
+    """Strictly detect garbled/broken tokens embedded inside a Native Vector text layer.
+
+    Designed for zero false positives on clean English/Portuguese prose, TOC dot-leaders,
+    acronyms (D&D, NPCs, PCs, DMs), and CamelCase names (McDonalds, iPhone).
+    """
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if _CJK_PUNCT_RE.search(stripped) or _CTRL_OR_QMARK_INNER_RE.search(stripped):
+        return True
+    if _CORRUPT_AMP_SLASH_RE.search(stripped):
+        return True
+    core = stripped.strip(_EDGE_PUNCT)
+    if not core:
+        return False
+    if _SUSPICIOUS_INNER_RE.search(stripped) and any(ch.isalnum() for ch in stripped):
+        return True
+    if _CORRUPT_LOWER_UPPER_RUN_RE.search(core):
+        return True
+    return bool(_CORRUPT_UPPER_TAIL_LOWER_RE.match(core))
 
 
 def decide_strip_mode(
@@ -117,6 +143,15 @@ def find_rescue_candidates(
 
     for word in words:
         if word.provenance == TextProvenance.NATIVE_VECTOR:
+            if is_corrupted_native_token(word.text):
+                candidates.append(
+                    RescueCandidate(
+                        reason=RescueReason.SUSPICIOUS_TOKEN,
+                        bbox=word.bbox,
+                        word_text=word.text,
+                        confidence=None,
+                    )
+                )
             continue
         if word.confidence is not None:
             if word.confidence < conf_threshold:

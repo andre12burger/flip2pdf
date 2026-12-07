@@ -74,9 +74,14 @@ def merge_words_by_provenance(
     pass1_words: Sequence[WordNode],
     rescue_words: Sequence[WordNode],
     ios_dedup_threshold: float = 0.50,
+    native_ios_dedup_threshold: float | None = None,
 ) -> tuple[WordNode, ...]:
     """Merge word streams under strict precedence: NATIVE_VECTOR > OCR_PASS1 > OCR_RESCUE."""
     accepted: list[WordNode] = list(native_words)
+    native_count = len(accepted)
+    native_thresh = (
+        ios_dedup_threshold if native_ios_dedup_threshold is None else native_ios_dedup_threshold
+    )
 
     for candidates in (pass1_words, rescue_words):
         if not candidates:
@@ -86,9 +91,11 @@ def merge_words_by_provenance(
             continue
 
         ios = compute_ios_matrix([c.bbox for c in candidates], [a.bbox for a in accepted])
-        max_overlap = ios.max(axis=1)
-        for cand, ov in zip(candidates, max_overlap, strict=True):
-            if float(ov) <= ios_dedup_threshold:
+        for row_idx, cand in enumerate(candidates):
+            row = ios[row_idx]
+            if native_count > 0 and float(row[:native_count].max()) > native_thresh:
+                continue
+            if float(row.max()) <= ios_dedup_threshold:
                 accepted.append(cand)
 
     return tuple(accepted)

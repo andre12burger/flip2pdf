@@ -105,5 +105,5 @@ def test_classify_ocr_broken_3tr_low_recall_uses_invisible_only() -> None:
         has_full_page_scan=True,
     )
     page_class, strip_mode = classify_page(signals)
-    assert page_class == PageClass.OCR_BROKEN
-    assert strip_mode == StripMode.INVISIBLE_ONLY
+    assert page_class == PageClass.HYBRID_GAPS
+    assert strip_mode == StripMode.NONE

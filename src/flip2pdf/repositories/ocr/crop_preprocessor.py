@@ -36,6 +36,17 @@ class PreprocessedCrop(BaseModel):
             y1=self.crop_y0 + (local_y1 / self.scale_y),
         )
 
+    def map_quad_to_page(
+        self, quad: tuple[tuple[float, float], ...] | None
+    ) -> tuple[tuple[float, float], ...] | None:
+        """Map 4-point polygon coordinates in processed-crop space back to full-page pixels."""
+        if quad is None:
+            return None
+        return tuple(
+            (self.crop_x0 + (px / self.scale_x), self.crop_y0 + (py / self.scale_y))
+            for px, py in quad
+        )
+
 
 def preprocess_rescue_crop(
     image_rgb: NDArray[np.uint8],

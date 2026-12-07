@@ -27,6 +27,18 @@ def _poly_to_bbox(poly: Any) -> BBox:
     )
 
 
+def _poly_to_quad(poly: Any) -> tuple[tuple[float, float], ...] | None:
+    """Extract a 4-point polygon quad when RapidOCR returns 4 (x, y) vertices."""
+    if (
+        isinstance(poly, (list, tuple, np.ndarray))
+        and len(poly) == 4
+        and isinstance(poly[0], (list, tuple, np.ndarray))
+        and len(poly[0]) >= 2
+    ):
+        return tuple((float(p[0]), float(p[1])) for p in poly)
+    return None
+
+
 def _split_line_words_proportionally(
     text: str,
     bbox: BBox,
@@ -156,6 +168,7 @@ class OnnxLatinTextRecognizer:
                         WordNode(
                             text=w_txt,
                             bbox=_poly_to_bbox(w_poly),
+                            quad=_poly_to_quad(w_poly),
                             confidence=w_score,
                             provenance=provenance,
                         )
@@ -210,7 +223,8 @@ class OnnxLatinTextRecognizer:
                         update={
                             "bbox": crop_meta.map_to_page(
                                 wd.bbox.x0, wd.bbox.y0, wd.bbox.x1, wd.bbox.y1
-                            )
+                            ),
+                            "quad": crop_meta.map_quad_to_page(wd.quad),
                         }
                     )
                     for ln in lines

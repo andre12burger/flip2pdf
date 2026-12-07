@@ -19,12 +19,21 @@ from flip2pdf.domain.ir import (
     TextProvenance,
     WordNode,
 )
-from flip2pdf.domain.policies import RescueReason, find_rescue_candidates, is_suspicious_token
+from flip2pdf.domain.policies import (
+    RescueReason,
+    find_rescue_candidates,
+    is_corrupted_native_token,
+    is_suspicious_token,
+)
 from flip2pdf.repositories.interfaces import LayoutAnalyzer, TextDetector, TextRecognizer
 from flip2pdf.repositories.ocr.crop_preprocessor import PreprocessedCrop, preprocess_rescue_crop
 from flip2pdf.services.layout_ordering import order_regions_and_lines
 from flip2pdf.services.qa_inspector import evaluate_page_metrics
-from flip2pdf.services.spatial_merger import compute_dbnet_box_recall, merge_words_by_provenance
+from flip2pdf.services.spatial_merger import (
+    compute_dbnet_box_recall,
+    compute_ios_matrix,
+    merge_words_by_provenance,
+)
 
 
 class CascadeOcrResult(BaseModel):
@@ -47,12 +56,35 @@ def _scale_bbox(bbox: BBox, sx: float, sy: float) -> BBox:
     )
 
 
+def _is_valid_ocr_word(word: WordNode) -> bool:
+    """Reject low-confidence OCR hallucinations (e.g., stray letters on artwork)."""
+    if word.provenance == TextProvenance.NATIVE_VECTOR:
+        return True
+    txt = word.text.strip()
+    if not txt:
+        return False
+    conf = word.confidence
+    if conf is None:
+        return True
+    if conf < 0.55:
+        return False
+    return not (len(txt) == 1 and not txt.isdigit() and conf < 0.78)
+
+
 def _scale_word(word: WordNode, sx: float, sy: float) -> WordNode:
-    return word.model_copy(update={"bbox": _scale_bbox(word.bbox, sx, sy)})
+    scaled_quad = (
+        tuple((px * sx, py * sy) for px, py in word.quad) if word.quad is not None else None
+    )
+    return word.model_copy(update={"bbox": _scale_bbox(word.bbox, sx, sy), "quad": scaled_quad})
 
 
-def _group_words_into_lines(words: Sequence[WordNode]) -> tuple[LineNode, ...]:
-    """Cluster WordNodes by vertical baseline band and sort left-to-right inside each line."""
+def _group_words_into_lines(
+    words: Sequence[WordNode],
+    *,
+    column_gap_multiplier: float = 2.8,
+    min_column_gap_pt: float = 24.0,
+) -> tuple[LineNode, ...]:
+    """Cluster WordNodes by vertical baseline band and split across column gutters."""
     if not words:
         return ()
 
@@ -75,20 +107,73 @@ def _group_words_into_lines(words: Sequence[WordNode]) -> tuple[LineNode, ...]:
 
     lines: list[LineNode] = []
     for row in rows:
-        ordered = tuple(sorted(row, key=lambda w: w.bbox.x0))
-        lines.append(
-            LineNode(
-                words=ordered,
-                bbox=BBox(
-                    x0=min(w.bbox.x0 for w in ordered),
-                    y0=min(w.bbox.y0 for w in ordered),
-                    x1=max(w.bbox.x1 for w in ordered),
-                    y1=max(w.bbox.y1 for w in ordered),
-                ),
-                angle_deg=ordered[0].angle_deg,
+        ordered = sorted(row, key=lambda w: w.bbox.x0)
+        heights = sorted(max(2.0, w.bbox.height) for w in ordered)
+        median_h = heights[len(heights) // 2]
+        gap_threshold = max(min_column_gap_pt, column_gap_multiplier * median_h)
+
+        # Split row into independent column segments on large horizontal gutters
+        segments: list[list[WordNode]] = [[ordered[0]]]
+        for wd in ordered[1:]:
+            prev = segments[-1][-1]
+            if (wd.bbox.x0 - prev.bbox.x1) > gap_threshold:
+                segments.append([wd])
+            else:
+                segments[-1].append(wd)
+
+        for seg in segments:
+            seg_tuple = tuple(seg)
+            lines.append(
+                LineNode(
+                    words=seg_tuple,
+                    bbox=BBox(
+                        x0=min(w.bbox.x0 for w in seg_tuple),
+                        y0=min(w.bbox.y0 for w in seg_tuple),
+                        x1=max(w.bbox.x1 for w in seg_tuple),
+                        y1=max(w.bbox.y1 for w in seg_tuple),
+                    ),
+                    angle_deg=seg_tuple[0].angle_deg,
+                )
             )
-        )
     return tuple(lines)
+
+
+def _extract_table_cells(lines: Sequence[LineNode]) -> tuple[tuple[str, ...], ...] | None:
+    """Cluster words inside a TABLE region into structured (row, col) text cells."""
+    all_words = [w for ln in lines for w in ln.words]
+    if not all_words:
+        return None
+
+    heights = sorted(max(2.0, w.bbox.height) for w in all_words)
+    median_h = heights[len(heights) // 2]
+    cell_gap = max(10.0, 1.5 * median_h)
+
+    sorted_y = sorted(all_words, key=lambda w: ((w.bbox.y0 + w.bbox.y1) * 0.5, w.bbox.x0))
+    row_bands: list[list[WordNode]] = []
+    for wd in sorted_y:
+        cy = (wd.bbox.y0 + wd.bbox.y1) * 0.5
+        if row_bands:
+            ref = row_bands[-1][0]
+            ref_cy = (ref.bbox.y0 + ref.bbox.y1) * 0.5
+            if abs(cy - ref_cy) <= 0.65 * median_h:
+                row_bands[-1].append(wd)
+                continue
+        row_bands.append([wd])
+
+    table_rows: list[tuple[str, ...]] = []
+    for band in row_bands:
+        ordered = sorted(band, key=lambda w: w.bbox.x0)
+        cells: list[list[str]] = [[ordered[0].text]]
+        prev_x1 = ordered[0].bbox.x1
+        for wd in ordered[1:]:
+            if (wd.bbox.x0 - prev_x1) > cell_gap:
+                cells.append([wd.text])
+            else:
+                cells[-1].append(wd.text)
+            prev_x1 = max(prev_x1, wd.bbox.x1)
+        table_rows.append(tuple(" ".join(c).strip() for c in cells))
+
+    return tuple(table_rows) if table_rows else None
 
 
 def _intersection_area(a: BBox, b: BBox) -> float:
@@ -139,7 +224,8 @@ def _assign_lines_to_regions(
     for idx, reg in enumerate(regions):
         assigned = tuple(buckets[idx])
         if assigned or reg.kind in {RegionKind.FIGURE, RegionKind.TABLE}:
-            out_regions.append(reg.model_copy(update={"lines": assigned}))
+            cells = _extract_table_cells(assigned) if reg.kind == RegionKind.TABLE else None
+            out_regions.append(reg.model_copy(update={"lines": assigned, "table_cells": cells}))
 
     if unassigned:
         out_regions.append(
@@ -207,6 +293,7 @@ class CascadeOcrService:
                             "bbox": crop_meta.map_to_page(
                                 wd.bbox.x0, wd.bbox.y0, wd.bbox.x1, wd.bbox.y1
                             ),
+                            "quad": crop_meta.map_quad_to_page(wd.quad),
                             "provenance": TextProvenance.OCR_RESCUE,
                         }
                     )
@@ -250,12 +337,30 @@ class CascadeOcrService:
         dbnet_boxes_px = await self._detector.detect(image_rgb)
         raw_regions_px = await self._layout_analyzer.analyze(image_rgb)
         pass1_lines_px = await self._primary_recognizer.recognize(image_rgb, language=language)
-        pass1_words_px = [wd for ln in pass1_lines_px for wd in ln.words]
+        pass1_words_px = [wd for ln in pass1_lines_px for wd in ln.words if _is_valid_ocr_word(wd)]
 
         # Convert native_words (PDF points) into pixels for unified Rescue candidate checks.
         inv_sx = float(max(1, w_px)) / width_pt
         inv_sy = float(max(1, h_px)) / height_pt
         native_words_px = [_scale_word(w, inv_sx, inv_sy) for w in native_words]
+
+        # Pre-filter Pass 1 OCR words that already overlap healthy Native Vector text so
+        # Stage 3 Rescue never wastes crops or leaks ghost boxes over clean native text.
+        if native_words_px and pass1_words_px:
+            healthy_native_px = [
+                w for w in native_words_px if not is_corrupted_native_token(w.text)
+            ]
+            if healthy_native_px:
+                p1_vs_native = compute_ios_matrix(
+                    [w.bbox for w in pass1_words_px],
+                    [w.bbox for w in healthy_native_px],
+                )
+                pass1_words_px = [
+                    w
+                    for idx, w in enumerate(pass1_words_px)
+                    if float(p1_vs_native[idx].max()) < 0.30
+                ]
+
         combined_before_rescue = [*native_words_px, *pass1_words_px]
 
         candidates = find_rescue_candidates(
@@ -268,6 +373,7 @@ class CascadeOcrService:
         # Stage 3: Targeted Rescue Crops
         rescue_words_px: list[WordNode] = []
         superseded_pass1_indices: set[int] = set()
+        superseded_native_indices: set[int] = set()
 
         for cand in candidates:
             crop_rgb, crop_meta = preprocess_rescue_crop(
@@ -276,27 +382,39 @@ class CascadeOcrService:
                 min_height_px=self._min_crop_height_px,
             )
             recovered = await self._recognize_rescue_crop(crop_rgb, crop_meta, language=language)
+            recovered = tuple(w for w in recovered if _is_valid_ocr_word(w))
             if not recovered:
                 continue
 
             if cand.reason in {RescueReason.LOW_CONFIDENCE, RescueReason.SUSPICIOUS_TOKEN}:
                 if self._is_better_replacement(cand.confidence, cand.word_text, recovered):
+                    replaced_p1 = False
                     for idx, p1_w in enumerate(pass1_words_px):
                         if p1_w.bbox == cand.bbox and p1_w.text == cand.word_text:
                             superseded_pass1_indices.add(idx)
+                            replaced_p1 = True
                             break
+                    if not replaced_p1 and cand.reason == RescueReason.SUSPICIOUS_TOKEN:
+                        for idx, nat_w in enumerate(native_words_px):
+                            if nat_w.bbox == cand.bbox and nat_w.text == cand.word_text:
+                                superseded_native_indices.add(idx)
+                                break
                     rescue_words_px.extend(recovered)
             else:
                 rescue_words_px.extend(recovered)
 
+        filtered_native_px = [
+            w for idx, w in enumerate(native_words_px) if idx not in superseded_native_indices
+        ]
         filtered_pass1_px = [
             w for idx, w in enumerate(pass1_words_px) if idx not in superseded_pass1_indices
         ]
         merged_px = merge_words_by_provenance(
-            native_words_px,
+            filtered_native_px,
             filtered_pass1_px,
             rescue_words_px,
             ios_dedup_threshold=self._ios_dedup_threshold,
+            native_ios_dedup_threshold=0.25,
         )
 
         # Convert pixels -> PDF points for canonical PageDocument IR

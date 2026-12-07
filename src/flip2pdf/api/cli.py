@@ -249,6 +249,29 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Emit plan & status without running."
     )
 
+    p_review = sub.add_parser(
+        "review",
+        help="Launch the local on-demand PDF & DocumentIR HITL visual review UI.",
+    )
+    p_review.add_argument("path", help="PDF file or root folder to inspect.")
+    p_review.add_argument(
+        "--compare-dir",
+        default=None,
+        help="Optional root folder containing original unprocessed PDFs for Before/After toggle.",
+    )
+    p_review.add_argument(
+        "--state-path",
+        default=None,
+        help="Optional path to persist HITL review decisions (default: <root>/review_state.json).",
+    )
+    p_review.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    p_review.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765).")
+    p_review.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not open the web browser automatically.",
+    )
+
     sub.add_parser("mcp", help="Run flip2pdf MCP v2 server over stdio.")
     return parser
 
@@ -472,6 +495,17 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for flip2pdf v2."""
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "review":
+        from flip2pdf.api.review_server import run_review_server
+
+        return run_review_server(
+            Path(args.path),
+            compare_dir=Path(args.compare_dir) if args.compare_dir else None,
+            state_path=Path(args.state_path) if args.state_path else None,
+            host=str(args.host),
+            port=int(args.port),
+            open_browser=not bool(args.no_browser),
+        )
     if args.command == "mcp":
         from flip2pdf.api.mcp_server import main as mcp_main
 

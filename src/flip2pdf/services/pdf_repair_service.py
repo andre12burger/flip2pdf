@@ -90,16 +90,18 @@ def estimate_corrupted_glyph_ratio(text: str) -> float:
 
 def _render_page_rgb(page: Any, dpi: int = 180) -> NDArray[np.uint8]:
     max_dim = max(1.0, float(page.rect.width), float(page.rect.height))
-    zoom = min(float(dpi) / 72.0, 2200.0 / max_dim)
+    zoom = min(float(dpi) / 72.0, 1800.0 / max_dim)
     pix = page.get_pixmap(matrix=_PM.Matrix(zoom, zoom), alpha=False)
     with Image.open(io.BytesIO(pix.tobytes("png"))) as img:
         return np.array(img.convert("RGB"), dtype=np.uint8)
 
 
 def _page_has_full_scan_image(page: Any, width_pt: float, height_pt: float) -> bool:
-    """Return True when a raster image covers at least 40% of the page area."""
+    """Return True when a real XObject raster image (xref > 0) covers >= 40% of the page."""
     page_area = max(1.0, width_pt * height_pt)
-    for info in page.get_image_info(xrefs=False):
+    for info in page.get_image_info(xrefs=True):
+        if int(info.get("xref", 0) or 0) <= 0:
+            continue
         bbox = info.get("bbox")
         if not bbox or len(bbox) < 4:
             continue
@@ -259,9 +261,8 @@ class PdfRepairService:
                     if save_ir_path is not None and raw_words:
                         if img_rgb is None:
                             img_rgb = await asyncio.to_thread(_render_page_rgb, page, 180)
-                        vector_broken_cmap = page_class == PageClass.VECTOR_CLEAN and (
-                            corrupt_pct >= 5.0
-                            or clean_pct < self._settings.clean_word_ratio_threshold
+                        vector_broken_cmap = (
+                            page_class == PageClass.VECTOR_CLEAN and corrupt_pct >= 5.0
                         )
                         if vector_broken_cmap:
                             cascade_res = await self._cascade_ocr.process_page(

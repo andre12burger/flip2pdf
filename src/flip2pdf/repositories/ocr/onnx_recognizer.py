@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -79,9 +80,11 @@ class OnnxLatinTextRecognizer:
         self,
         use_directml: bool = True,
         device: DevicePreference = "auto",
+        rec_batch_num: int = 16,
     ) -> None:
         self._use_directml = use_directml
         self._device: DevicePreference = device
+        self._rec_batch_num = max(1, int(rec_batch_num))
         self._engines: dict[str, Any] = {}
 
     @staticmethod
@@ -113,6 +116,7 @@ class OnnxLatinTextRecognizer:
                     "Rec.ocr_version": OCRVersion.PPOCRV5,
                     "Rec.lang_type": rec_lang,
                     "Rec.model_type": ModelType.MOBILE,
+                    "Rec.rec_batch_num": self._rec_batch_num,
                 }
             )
             self._engines[lang_family] = engine
@@ -203,46 +207,14 @@ class OnnxLatinTextRecognizer:
         out = engine(image_rgb, return_word_box=True)
         return self._unpack_output(out, provenance=TextProvenance.OCR_PASS1)
 
-    def _recognize_crop_sync(
-        self,
-        crop_rgb: NDArray[np.uint8],
+    @staticmethod
+    def _map_single_line_rec(
+        raw_text: str,
+        raw_score: float,
         crop_meta: PreprocessedCrop,
-        language: str,
     ) -> tuple[WordNode, ...]:
-        family = self._normalize_lang_family(language)
-        engine = self._get_engine(family)
-
-        # Compact single-line rescue crops skip DBNet det to avoid empty-det warnings
-        # and extra det overhead; multi-line crops run det+rec for word-level bboxes.
-        if int(crop_rgb.shape[0]) > 110:
-            out = engine(crop_rgb, use_det=True, use_cls=False, use_rec=True, return_word_box=True)
-            lines = self._unpack_output(out, provenance=TextProvenance.OCR_RESCUE)
-            if lines:
-                mapped_words = [
-                    wd.model_copy(
-                        update={
-                            "bbox": crop_meta.map_to_page(
-                                wd.bbox.x0, wd.bbox.y0, wd.bbox.x1, wd.bbox.y1
-                            ),
-                            "quad": crop_meta.map_quad_to_page(wd.quad),
-                        }
-                    )
-                    for ln in lines
-                    for wd in ln.words
-                ]
-                return tuple(mapped_words)
-
-        # Single-line recognition for compact crops or when det skipped a tight token
-        rec_out = engine(crop_rgb, use_det=False, use_cls=False, use_rec=True)
-        raw_txts = getattr(rec_out, "txts", None)
-        raw_scores = getattr(rec_out, "scores", None)
-        txts = list(raw_txts) if raw_txts is not None else []
-        scores = list(raw_scores) if raw_scores is not None else []
-        if not txts:
-            return ()
-        raw_text = str(txts[0] or "").strip()
-        raw_score = min(1.0, max(0.0, float(scores[0]))) if scores else 0.0
-        if not raw_text:
+        clean_text = raw_text.strip()
+        if not clean_text:
             return ()
         crop_bbox = BBox(
             x0=0.0,
@@ -251,7 +223,10 @@ class OnnxLatinTextRecognizer:
             y1=float(crop_meta.height),
         )
         local_words = _split_line_words_proportionally(
-            raw_text, crop_bbox, raw_score, TextProvenance.OCR_RESCUE
+            clean_text,
+            crop_bbox,
+            min(1.0, max(0.0, raw_score)),
+            TextProvenance.OCR_RESCUE,
         )
         return tuple(
             wd.model_copy(
@@ -262,6 +237,96 @@ class OnnxLatinTextRecognizer:
             for wd in local_words
         )
 
+    def _recognize_crops_batch_sync(
+        self,
+        crops: Sequence[tuple[NDArray[np.uint8], PreprocessedCrop]],
+        language: str,
+    ) -> list[tuple[WordNode, ...]]:
+        if not crops:
+            return []
+
+        family = self._normalize_lang_family(language)
+        engine = self._get_engine(family)
+        results: list[tuple[WordNode, ...]] = [() for _ in crops]
+        compact_indices: list[int] = []
+        compact_imgs: list[NDArray[np.uint8]] = []
+
+        # Multi-line tall crops (>110px) run det+rec for word-level bboxes;
+        # compact single-line crops (or tall crops where det found nothing) are batched.
+        for idx, (crop_rgb, crop_meta) in enumerate(crops):
+            if int(crop_rgb.shape[0]) > 110:
+                out = engine(
+                    crop_rgb,
+                    use_det=True,
+                    use_cls=False,
+                    use_rec=True,
+                    return_word_box=True,
+                )
+                lines = self._unpack_output(out, provenance=TextProvenance.OCR_RESCUE)
+                if lines:
+                    results[idx] = tuple(
+                        wd.model_copy(
+                            update={
+                                "bbox": crop_meta.map_to_page(
+                                    wd.bbox.x0, wd.bbox.y0, wd.bbox.x1, wd.bbox.y1
+                                ),
+                                "quad": crop_meta.map_quad_to_page(wd.quad),
+                            }
+                        )
+                        for ln in lines
+                        for wd in ln.words
+                    )
+                    continue
+            compact_indices.append(idx)
+            compact_imgs.append(crop_rgb)
+
+        if not compact_imgs:
+            return results
+
+        recognize_txt = getattr(engine, "recognize_txt", None)
+        if callable(recognize_txt):
+            # RapidOCR.recognize_txt internally sorts by aspect ratio (w/h),
+            # slices into rec_batch_num mini-batches, right-pads, and restores order.
+            try:
+                rec_out = recognize_txt(compact_imgs)
+                raw_txts = getattr(rec_out, "txts", None)
+                raw_scores = getattr(rec_out, "scores", None)
+                txts = list(raw_txts) if raw_txts is not None else []
+                scores = list(raw_scores) if raw_scores is not None else []
+                if len(txts) == len(compact_indices):
+                    for pos, orig_idx in enumerate(compact_indices):
+                        txt = str(txts[pos] or "")
+                        score = float(scores[pos]) if pos < len(scores) else 0.0
+                        results[orig_idx] = self._map_single_line_rec(
+                            txt, score, crops[orig_idx][1]
+                        )
+                    return results
+            except Exception:
+                # Fall through to per-crop rec if RapidOCR raised on empty batch output
+                pass
+
+        for orig_idx, crop_rgb in zip(compact_indices, compact_imgs, strict=True):
+            rec_out = engine(crop_rgb, use_det=False, use_cls=False, use_rec=True)
+            raw_txts = getattr(rec_out, "txts", None)
+            raw_scores = getattr(rec_out, "scores", None)
+            txts = list(raw_txts) if raw_txts is not None else []
+            scores = list(raw_scores) if raw_scores is not None else []
+            if not txts:
+                continue
+            raw_text = str(txts[0] or "")
+            raw_score = float(scores[0]) if scores else 0.0
+            results[orig_idx] = self._map_single_line_rec(raw_text, raw_score, crops[orig_idx][1])
+        return results
+
+    def _recognize_crop_sync(
+        self,
+        crop_rgb: NDArray[np.uint8],
+        crop_meta: PreprocessedCrop,
+        language: str,
+    ) -> tuple[WordNode, ...]:
+        batch_res = self._recognize_crops_batch_sync([(crop_rgb, crop_meta)], language)
+        return batch_res[0] if batch_res else ()
+
     async def recognize(
         self,
         image_rgb: NDArray[np.uint8],
@@ -269,6 +334,14 @@ class OnnxLatinTextRecognizer:
     ) -> tuple[LineNode, ...]:
         """Recognize text lines and per-word confidence scores asynchronously."""
         return await asyncio.to_thread(self._recognize_sync, image_rgb, language)
+
+    async def recognize_crops_batch(
+        self,
+        crops: Sequence[tuple[NDArray[np.uint8], PreprocessedCrop]],
+        language: str = "en",
+    ) -> list[tuple[WordNode, ...]]:
+        """Recognize a batch of preprocessed Rescue Crops using RapidOCR aspect-ratio batching."""
+        return await asyncio.to_thread(self._recognize_crops_batch_sync, crops, language)
 
     async def recognize_crop(
         self,

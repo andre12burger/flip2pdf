@@ -89,9 +89,10 @@ class SurgicalPdfEmitter:
     def _words_to_inject(
         page_doc: PageDocument, line_words: tuple[WordNode, ...]
     ) -> list[WordNode]:
+        active = [w for w in line_words if w.suppressed_reason is None]
         if page_doc.classification == PageClass.HYBRID_GAPS:
-            return [w for w in line_words if w.provenance != TextProvenance.NATIVE_VECTOR]
-        return list(line_words)
+            return [w for w in active if w.provenance != TextProvenance.NATIVE_VECTOR]
+        return active
 
     def _build_page_text_stream(
         self,

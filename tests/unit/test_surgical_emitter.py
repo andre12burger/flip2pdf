@@ -21,13 +21,14 @@ from flip2pdf.domain.ir import (
     PageDocument,
     RegionKind,
     StripMode,
+    SuppressionReason,
     TextProvenance,
     WordNode,
     load_document_ir,
     save_document_ir,
 )
 from flip2pdf.repositories.pdf.surgical_emitter import SurgicalPdfEmitter
-from flip2pdf.repositories.pdf.text_stripper import collect_image_hashes
+from flip2pdf.repositories.pdf.text_stripper import collect_image_hashes, inspect_page_tr_modes
 
 TORTURE_TOKENS = [
     "CAPÍTULO—1",
@@ -456,3 +457,133 @@ def test_surgical_emitter_refuses_strip_all_text_without_images(tmp_path: Path) 
     )
     with pytest.raises(PdfStripError):
         SurgicalPdfEmitter().emit_sync(src_vec, dst_vec, bad_ir)
+
+
+def test_surgical_emitter_skips_suppressed_words(tmp_path: Path) -> None:
+    """Words with suppressed_reason (LEGACY_OCR_IN_FIGURE / MANUAL_REVIEW_HIDE) must not emit."""
+    src_pdf = tmp_path / "suppressed_src.pdf"
+    dst_pdf = tmp_path / "suppressed_dst.pdf"
+    _create_image_pdf_page(src_pdf, page_count=1)
+
+    line = LineNode(
+        bbox=BBox(x0=40, y0=80, x1=320, y1=100),
+        words=(
+            WordNode(
+                text="KEEP_ACTIVE",
+                bbox=BBox(x0=40, y0=80, x1=120, y1=98),
+                confidence=0.98,
+                provenance=TextProvenance.OCR_PASS1,
+            ),
+            WordNode(
+                text="GHOST_ARTWORK",
+                bbox=BBox(x0=130, y0=80, x1=220, y1=98),
+                confidence=0.91,
+                provenance=TextProvenance.OCR_PASS1,
+                suppressed_reason=SuppressionReason.LEGACY_OCR_IN_FIGURE,
+            ),
+            WordNode(
+                text="MANUAL_HIDDEN",
+                bbox=BBox(x0=230, y0=80, x1=320, y1=98),
+                confidence=0.95,
+                provenance=TextProvenance.OCR_RESCUE,
+                suppressed_reason=SuppressionReason.MANUAL_REVIEW_HIDE,
+            ),
+        ),
+    )
+    doc_ir = DocumentIR(
+        source_id="suppressed_test",
+        source_sha256="abc123",
+        pages=(
+            PageDocument(
+                page_number=1,
+                width_pt=612.0,
+                height_pt=792.0,
+                classification=PageClass.IMAGE_ONLY,
+                dbnet_boxes_pt=(BBox(x0=40, y0=80, x1=120, y1=98),),
+                regions=(
+                    LayoutRegion(
+                        region_id="r0",
+                        kind=RegionKind.BODY,
+                        reading_order=0,
+                        bbox=BBox(x0=40, y0=80, x1=320, y1=100),
+                        lines=(line,),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    report = SurgicalPdfEmitter().emit_sync(src_pdf, dst_pdf, doc_ir)
+    assert report.words_injected == 1
+
+    chk = pymupdf.open(dst_pdf)
+    try:
+        txt = chk[0].get_text("text")
+        assert "KEEP_ACTIVE" in txt
+        assert "GHOST_ARTWORK" not in txt
+        assert "MANUAL_HIDDEN" not in txt
+    finally:
+        chk.close()
+
+
+def test_inspect_page_tr_modes_recurses_nested_form_xobjects_with_cycle_guard(
+    tmp_path: Path,
+) -> None:
+    """inspect_page_tr_modes must detect 3 Tr inside nested Form XObjects without cycling."""
+    pdf_path = tmp_path / "nested_form_tr3.pdf"
+    with pikepdf.Pdf.new() as pk:
+        page = pk.add_blank_page(page_size=(612, 792))
+        font = pk.make_indirect(
+            pikepdf.Dictionary(
+                {
+                    "/Type": pikepdf.Name("/Font"),
+                    "/Subtype": pikepdf.Name("/Type1"),
+                    "/BaseFont": pikepdf.Name("/Helvetica"),
+                    "/Encoding": pikepdf.Name("/WinAnsiEncoding"),
+                }
+            )
+        )
+        inner_form = pk.make_indirect(pk.make_stream(b"BT 3 Tr /F1 10 Tf (NESTED_OCR) Tj ET"))
+        inner_form["/Type"] = pikepdf.Name("/XObject")
+        inner_form["/Subtype"] = pikepdf.Name("/Form")
+        inner_form["/BBox"] = pikepdf.Array([0, 0, 200, 200])
+
+        outer_form = pk.make_indirect(pk.make_stream(b"/FmInner Do"))
+        outer_form["/Type"] = pikepdf.Name("/XObject")
+        outer_form["/Subtype"] = pikepdf.Name("/Form")
+        outer_form["/BBox"] = pikepdf.Array([0, 0, 200, 200])
+        outer_form["/Resources"] = pikepdf.Dictionary(
+            {
+                "/Font": pikepdf.Dictionary({"/F1": font}),
+                "/XObject": pikepdf.Dictionary({"/FmInner": inner_form}),
+            }
+        )
+        # Deliberate cycle back to outer_form to test objgen cycle protection
+        inner_form["/Resources"] = pikepdf.Dictionary(
+            {
+                "/Font": pikepdf.Dictionary({"/F1": font}),
+                "/XObject": pikepdf.Dictionary({"/FmCycle": outer_form}),
+            }
+        )
+
+        page["/Resources"] = pikepdf.Dictionary(
+            {"/XObject": pikepdf.Dictionary({"/FmOuter": outer_form})}
+        )
+        page["/Contents"] = pk.make_stream(b"/FmOuter Do")
+        pk.save(str(pdf_path))
+
+    with pikepdf.open(pdf_path) as pk:
+        counts = inspect_page_tr_modes(pk.pages[0])
+    assert counts == {3: 1}
+
+
+def test_document_ir_v2_retrocompat_without_sha_or_dbnet_boxes() -> None:
+    """Legacy v2 IR JSON without source_sha256 or dbnet_boxes_pt must still validate."""
+    legacy_json = (
+        '{"schema_version": 2, "source_id": "legacy", "pages": ['
+        '{"page_number": 1, "width_pt": 612.0, "height_pt": 792.0, '
+        '"classification": "image_only"}]}'
+    )
+    loaded = DocumentIR.model_validate_json(legacy_json)
+    assert loaded.source_sha256 is None
+    assert loaded.pages[0].dbnet_boxes_pt == ()

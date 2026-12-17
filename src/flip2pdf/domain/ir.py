@@ -154,6 +154,7 @@ class PageDocument(BaseModel):
     classification: PageClass
     strip_mode: StripMode = StripMode.NONE
     regions: tuple[LayoutRegion, ...] = ()
+    dbnet_boxes_pt: tuple[BBox, ...] = ()
     metrics: PageMetrics = Field(default_factory=PageMetrics)
 
 
@@ -164,6 +165,7 @@ class DocumentIR(BaseModel):
 
     schema_version: int = 2
     source_id: str
+    source_sha256: str | None = None
     title: str = ""
     language: str = "en"
     pages: tuple[PageDocument, ...] = ()

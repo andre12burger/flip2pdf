@@ -19,6 +19,7 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from flip2pdf import __version__
 from flip2pdf.domain.batch import (
     BatchItemStatus,
     BatchManifest,
@@ -33,6 +34,7 @@ from flip2pdf.domain.exceptions import BatchWorkerError
 from flip2pdf.domain.planner import BatchExecutionPlan, ColabTransport, GpuTier, ShardPlan
 
 logger = structlog.get_logger(__name__)
+DEFAULT_COLAB_REF = f"v{__version__}"
 
 _BALANCE_RE = re.compile(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
 _RATE_RE = re.compile(r"Usage rate:\s*([0-9]+(?:\.[0-9]+)?)/hr", re.IGNORECASE)
@@ -278,9 +280,14 @@ class ColabBridgeService:
         self,
         session_name: str,
         *,
-        flip2pdf_ref: str = "v2.2.1",
+        flip2pdf_ref: str = DEFAULT_COLAB_REF,
     ) -> None:
         """Install flip2pdf[colab] + onnxruntime-gpu and verify CUDAExecutionProvider."""
+        logger.info(
+            "colab_runtime_install_start",
+            session=session_name,
+            flip2pdf_ref=flip2pdf_ref,
+        )
         pkg = f"flip2pdf[colab] @ git+https://github.com/andre12burger/flip2pdf.git@{flip2pdf_ref}"
         install_script = "\n".join(
             [
@@ -362,7 +369,7 @@ class ColabBridgeService:
         input_dir: Path,
         output_dir: Path,
         *,
-        flip2pdf_ref: str = "v2.2.1",
+        flip2pdf_ref: str = DEFAULT_COLAB_REF,
         default_language: str = "en",
         optimize: bool = True,
         generate_toc: bool = False,
@@ -546,7 +553,7 @@ class ColabBridgeService:
         output_dir: Path,
         *,
         transport: ColabTransport = "ssh",
-        flip2pdf_ref: str = "v2.2.1",
+        flip2pdf_ref: str = DEFAULT_COLAB_REF,
         default_language: str = "en",
         optimize: bool = True,
         generate_toc: bool = False,

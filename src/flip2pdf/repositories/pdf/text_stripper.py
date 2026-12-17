@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from typing import Any
 
 import pikepdf
@@ -48,8 +49,34 @@ def collect_image_hashes(
     return hashes
 
 
-def inspect_page_tr_modes(stream_or_page: Any) -> dict[int, int]:
-    """Count text-drawing operators grouped by PDF text render mode (Tr)."""
+def iter_form_xobjects(
+    resources: Any,
+    visited: set[tuple[int, int]] | None = None,
+) -> Iterator[pikepdf.Stream]:
+    """Recursively yield nested Form XObject streams with cycle protection via objgen."""
+    if not isinstance(resources, pikepdf.Dictionary) or "/XObject" not in resources:
+        return
+    xobjs = resources["/XObject"]
+    if not isinstance(xobjs, pikepdf.Dictionary):
+        return
+
+    seen = visited if visited is not None else set()
+    for obj in xobjs.values():
+        if not isinstance(obj, pikepdf.Stream):
+            continue
+        obj_key = obj.objgen
+        if obj_key != (0, 0):
+            if obj_key in seen:
+                continue
+            seen.add(obj_key)
+        if str(obj.get("/Subtype", "")) != "/Form":
+            continue
+        yield obj
+        yield from iter_form_xobjects(obj.get("/Resources", None), seen)
+
+
+def _count_stream_tr_modes(stream_or_page: Any) -> dict[int, int]:
+    """Count text-drawing operators in a single content stream grouped by Tr mode."""
     instructions = pikepdf.parse_content_stream(stream_or_page)
     tr_counts: dict[int, int] = {}
     cur_tr = 0
@@ -67,6 +94,16 @@ def inspect_page_tr_modes(stream_or_page: Any) -> dict[int, int]:
             cur_tr = int(operands[0])
         elif in_bt and op_s in _TEXT_DRAW_OPS:
             tr_counts[cur_tr] = tr_counts.get(cur_tr, 0) + 1
+    return tr_counts
+
+
+def inspect_page_tr_modes(stream_or_page: Any) -> dict[int, int]:
+    """Count text-drawing operators across a page stream and nested Form XObjects."""
+    tr_counts = _count_stream_tr_modes(stream_or_page)
+    resources = stream_or_page.get("/Resources", None) if hasattr(stream_or_page, "get") else None
+    for form_xobj in iter_form_xobjects(resources):
+        for tr_mode, cnt in _count_stream_tr_modes(form_xobj).items():
+            tr_counts[tr_mode] = tr_counts.get(tr_mode, 0) + cnt
     return tr_counts
 
 
@@ -161,26 +198,14 @@ def _strip_form_xobjects(
     mode: StripMode,
     tr_counts: dict[int, int],
 ) -> int:
-    if not isinstance(resources, pikepdf.Dictionary) or "/XObject" not in resources:
-        return 0
-    xobjs = resources["/XObject"]
-    if not isinstance(xobjs, pikepdf.Dictionary):
-        return 0
-
     stripped_forms = 0
-    for obj in xobjs.values():
-        if not isinstance(obj, pikepdf.Stream):
-            continue
-        if str(obj.get("/Subtype", "")) != "/Form":
-            continue
+    for obj in iter_form_xobjects(resources):
         form_bytes, form_tr = _strip_content_stream(obj, mode)
         if form_tr:
             for k, v in form_tr.items():
                 tr_counts[k] = tr_counts.get(k, 0) + v
             obj.write(form_bytes)
             stripped_forms += 1
-        if "/Resources" in obj:
-            stripped_forms += _strip_form_xobjects(obj["/Resources"], mode, tr_counts)
     return stripped_forms
 
 

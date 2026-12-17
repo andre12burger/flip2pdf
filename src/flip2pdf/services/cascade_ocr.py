@@ -354,6 +354,25 @@ class CascadeOcrService:
                 )
         return tuple(mapped)
 
+    async def _recognize_rescue_crops_batch(
+        self,
+        crops: Sequence[tuple[NDArray[np.uint8], PreprocessedCrop]],
+        language: str,
+    ) -> list[tuple[WordNode, ...]]:
+        if not crops:
+            return []
+        recognize_batch = getattr(self._rescue_recognizer, "recognize_crops_batch", None)
+        if callable(recognize_batch):
+            batch_words: list[tuple[WordNode, ...]] = await recognize_batch(
+                crops,
+                language=language,
+            )
+            return batch_words
+        results: list[tuple[WordNode, ...]] = []
+        for crop_rgb, crop_meta in crops:
+            results.append(await self._recognize_rescue_crop(crop_rgb, crop_meta, language))
+        return results
+
     @staticmethod
     def _is_better_replacement(
         orig_conf: float | None,
@@ -432,11 +451,12 @@ class CascadeOcrService:
             dbnet_quads=dbnet_quads_px,
         )
 
-        # Stage 3: Targeted Rescue Crops (with conditional perspective warp for tilted quads)
+        # Stage 3: Targeted Rescue Crops (with conditional perspective warp + GPU mini-batching)
         rescue_words_px: list[WordNode] = []
         superseded_pass1_indices: set[int] = set()
         superseded_native_indices: set[int] = set()
 
+        prepared_crops: list[tuple[NDArray[np.uint8], PreprocessedCrop]] = []
         for cand in candidates:
             use_warp = False
             if cand.quad is not None and len(cand.quad) == 4:
@@ -461,8 +481,15 @@ class CascadeOcrService:
                     cand.bbox,
                     min_height_px=self._min_crop_height_px,
                 )
-            recovered = await self._recognize_rescue_crop(crop_rgb, crop_meta, language=language)
-            recovered = tuple(w for w in recovered if _is_valid_ocr_word(w))
+            prepared_crops.append((crop_rgb, crop_meta))
+
+        batch_recovered = await self._recognize_rescue_crops_batch(
+            prepared_crops,
+            language=language,
+        )
+
+        for cand, raw_recovered in zip(candidates, batch_recovered, strict=True):
+            recovered = tuple(w for w in raw_recovered if _is_valid_ocr_word(w))
             if not recovered:
                 continue
 
@@ -517,6 +544,7 @@ class CascadeOcrService:
             classification=page_class,
             strip_mode=strip_mode,
             regions=ordered_regions,
+            dbnet_boxes_pt=dbnet_pt,
         )
         metrics = evaluate_page_metrics(page_doc, dbnet_pt, ios_threshold=self._ios_threshold)
         final_page = page_doc.model_copy(update={"metrics": metrics})
@@ -567,6 +595,7 @@ class CascadeOcrService:
             classification=page_class,
             strip_mode=StripMode.NONE,
             regions=ordered_regions,
+            dbnet_boxes_pt=tuple(dbnet_boxes_pt),
         )
         metrics = evaluate_page_metrics(page_doc, dbnet_boxes_pt, ios_threshold=self._ios_threshold)
         return page_doc.model_copy(update={"metrics": metrics})

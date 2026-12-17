@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pymupdf
 from pydantic import BaseModel, ConfigDict, Field
 
+from flip2pdf import __version__
 from flip2pdf.domain.batch import atomic_write_bytes
 from flip2pdf.domain.planner import ColabTransport, GpuPolicy
 from flip2pdf.main import build_container, fetch_and_build_searchable_pdf
@@ -90,7 +91,7 @@ class ColabRunBatchRequest(BaseModel):
     optimize: bool = True
     generate_toc: bool = False
     transport: ColabTransport = "ssh"
-    flip2pdf_ref: str = "v2.2.1"
+    flip2pdf_ref: str = f"v{__version__}"
     max_files: int = Field(default=0, ge=0)
     dry_run: bool = True
 
@@ -271,7 +272,7 @@ async def flip2pdf_colab_run_batch(
     optimize: bool = True,
     generate_toc: bool = False,
     transport: ColabTransport = "ssh",
-    flip2pdf_ref: str = "v2.2.1",
+    flip2pdf_ref: str = f"v{__version__}",
     max_files: int = 0,
     dry_run: bool = True,
 ) -> dict[str, Any]:

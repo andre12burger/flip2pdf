@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import re
 import tempfile
@@ -75,6 +76,15 @@ class RepairReport(BaseModel):
     images_lossless: bool
     optimize_report: OptimizeReport | None = None
     pages: tuple[PageRepairSummary, ...] = ()
+
+
+def _sha256_file(path: Path) -> str:
+    """Compute SHA-256 hex digest of a file in streaming 1 MiB chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def estimate_corrupted_glyph_ratio(text: str) -> float:
@@ -214,6 +224,7 @@ class PdfRepairService:
         """Analyze, classify, surgically repair, optionally optimize, and post-verify src_pdf."""
         src_resolved = src_pdf.resolve()
         dst_pdf.parent.mkdir(parents=True, exist_ok=True)
+        source_sha256 = await asyncio.to_thread(_sha256_file, src_resolved)
 
         doc = _PM.open(src_resolved)
         pk_src = pikepdf.open(src_resolved)
@@ -364,6 +375,7 @@ class PdfRepairService:
                                 rotation_deg=rot,
                                 classification=page_class,
                                 strip_mode=StripMode.NONE,
+                                dbnet_boxes_pt=dbnet_pt,
                             )
                         )
                 else:
@@ -413,6 +425,7 @@ class PdfRepairService:
 
         doc_ir = DocumentIR(
             source_id=src_resolved.stem,
+            source_sha256=source_sha256,
             title=src_resolved.stem,
             language=language,
             pages=tuple(page_docs),

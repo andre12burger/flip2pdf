@@ -494,7 +494,8 @@ class ReviewWorkspaceService:
             )
             reg_lines_txt: list[str] = []
             for ln in reg.lines:
-                ln_txt = ln.text.strip()
+                active_texts = [w.text for w in ln.words if w.suppressed_reason is None]
+                ln_txt = " ".join(active_texts).strip()
                 if ln_txt:
                     reg_lines_txt.append(ln_txt)
                 lines.append({"bbox": ln.bbox.model_dump(), "text": ln_txt})
@@ -507,6 +508,9 @@ class ReviewWorkspaceService:
                             "quad": [list(pt) for pt in w.quad] if w.quad else None,
                             "confidence": w.confidence,
                             "provenance": w.provenance.value,
+                            "suppressed_reason": (
+                                w.suppressed_reason.value if w.suppressed_reason else None
+                            ),
                             "region_kind": reg.kind.value,
                             "reading_order": reg.reading_order,
                         }

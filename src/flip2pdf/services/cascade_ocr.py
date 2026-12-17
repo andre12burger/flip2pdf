@@ -16,6 +16,7 @@ from flip2pdf.domain.ir import (
     PageDocument,
     RegionKind,
     StripMode,
+    SuppressionReason,
     TextProvenance,
     WordNode,
 )
@@ -26,7 +27,13 @@ from flip2pdf.domain.policies import (
     is_suspicious_token,
 )
 from flip2pdf.repositories.interfaces import LayoutAnalyzer, TextDetector, TextRecognizer
-from flip2pdf.repositories.ocr.crop_preprocessor import PreprocessedCrop, preprocess_rescue_crop
+from flip2pdf.repositories.ocr.crop_preprocessor import (
+    PreprocessedCrop,
+    compute_quad_angle_deg,
+    order_quad_points,
+    preprocess_rescue_crop,
+    preprocess_rescue_quad,
+)
 from flip2pdf.services.layout_ordering import order_regions_and_lines
 from flip2pdf.services.qa_inspector import evaluate_page_metrics
 from flip2pdf.services.spatial_merger import (
@@ -186,6 +193,53 @@ def _intersection_area(a: BBox, b: BBox) -> float:
     return (ix1 - ix0) * (iy1 - iy0)
 
 
+def _apply_legacy_ocr_figure_soft_delete(
+    regions: Sequence[LayoutRegion],
+    dbnet_boxes_pt: Sequence[BBox],
+) -> tuple[LayoutRegion, ...]:
+    """Soft-delete orphan invisible legacy OCR (render_mode == 3) inside FIGURE regions."""
+    out: list[LayoutRegion] = []
+    for reg in regions:
+        if reg.kind != RegionKind.FIGURE or not reg.lines:
+            out.append(reg)
+            continue
+        new_lines: list[LineNode] = []
+        changed_reg = False
+        for ln in reg.lines:
+            new_words: list[WordNode] = []
+            changed_ln = False
+            for wd in ln.words:
+                if (
+                    wd.provenance == TextProvenance.NATIVE_VECTOR
+                    and wd.render_mode == 3
+                    and wd.suppressed_reason is None
+                ):
+                    max_ov = 0.0
+                    if dbnet_boxes_pt:
+                        w_area = max(1.0, wd.bbox.area)
+                        for db in dbnet_boxes_pt:
+                            inter = _intersection_area(wd.bbox, db)
+                            if inter > 0.0:
+                                union = max(1.0, w_area + db.area - inter)
+                                max_ov = max(max_ov, inter / union)
+                    if max_ov < 0.05:
+                        wd = wd.model_copy(
+                            update={"suppressed_reason": SuppressionReason.LEGACY_OCR_IN_FIGURE}
+                        )
+                        changed_ln = True
+                new_words.append(wd)
+            if changed_ln:
+                changed_reg = True
+                new_lines.append(ln.model_copy(update={"words": tuple(new_words)}))
+            else:
+                new_lines.append(ln)
+        if changed_reg:
+            out.append(reg.model_copy(update={"lines": tuple(new_lines)}))
+        else:
+            out.append(reg)
+    return tuple(out)
+
+
 def _assign_lines_to_regions(
     lines: Sequence[LineNode],
     regions: Sequence[LayoutRegion],
@@ -334,7 +388,14 @@ class CascadeOcrService:
         sy = height_pt / float(max(1, h_px))
 
         # Stage 1 & 2: Detection, Layout segmentation, and Pass 1 recognition
-        dbnet_boxes_px = await self._detector.detect(image_rgb)
+        detect_quads_fn = getattr(self._detector, "detect_quads", None)
+        dbnet_quads_px: list[tuple[tuple[float, float], ...]] = []
+        if callable(detect_quads_fn):
+            quad_pairs = await detect_quads_fn(image_rgb)
+            dbnet_boxes_px = tuple(b for b, _ in quad_pairs)
+            dbnet_quads_px = [q for _, q in quad_pairs]
+        else:
+            dbnet_boxes_px = await self._detector.detect(image_rgb)
         raw_regions_px = await self._layout_analyzer.analyze(image_rgb)
         pass1_lines_px = await self._primary_recognizer.recognize(image_rgb, language=language)
         pass1_words_px = [wd for ln in pass1_lines_px for wd in ln.words if _is_valid_ocr_word(wd)]
@@ -368,19 +429,38 @@ class CascadeOcrService:
             combined_before_rescue,
             ios_threshold=self._ios_threshold,
             conf_threshold=self._conf_threshold,
+            dbnet_quads=dbnet_quads_px,
         )
 
-        # Stage 3: Targeted Rescue Crops
+        # Stage 3: Targeted Rescue Crops (with conditional perspective warp for tilted quads)
         rescue_words_px: list[WordNode] = []
         superseded_pass1_indices: set[int] = set()
         superseded_native_indices: set[int] = set()
 
         for cand in candidates:
-            crop_rgb, crop_meta = preprocess_rescue_crop(
-                image_rgb,
-                cand.bbox,
-                min_height_px=self._min_crop_height_px,
-            )
+            use_warp = False
+            if cand.quad is not None and len(cand.quad) == 4:
+                try:
+                    ordered_q = order_quad_points(np.array(cand.quad, dtype=np.float32))
+                    angle = compute_quad_angle_deg(ordered_q)
+                    use_warp = abs(angle) > 2.5 or (
+                        cand.confidence is not None and cand.confidence < self._conf_threshold
+                    )
+                except Exception:
+                    use_warp = False
+
+            if use_warp and cand.quad is not None:
+                crop_rgb, crop_meta = preprocess_rescue_quad(
+                    image_rgb,
+                    cand.quad,
+                    min_height_px=self._min_crop_height_px,
+                )
+            else:
+                crop_rgb, crop_meta = preprocess_rescue_crop(
+                    image_rgb,
+                    cand.bbox,
+                    min_height_px=self._min_crop_height_px,
+                )
             recovered = await self._recognize_rescue_crop(crop_rgb, crop_meta, language=language)
             recovered = tuple(w for w in recovered if _is_valid_ocr_word(w))
             if not recovered:
@@ -427,6 +507,7 @@ class CascadeOcrService:
         lines_pt = _group_words_into_lines(merged_pt)
         assigned_regions = _assign_lines_to_regions(lines_pt, regions_pt, width_pt, height_pt)
         ordered_regions = order_regions_and_lines(assigned_regions, width_pt, height_pt)
+        ordered_regions = _apply_legacy_ocr_figure_soft_delete(ordered_regions, dbnet_pt)
 
         page_doc = PageDocument(
             page_number=page_number,
@@ -476,6 +557,7 @@ class CascadeOcrService:
         lines_pt = _group_words_into_lines(native_words_pt)
         assigned_regions = _assign_lines_to_regions(lines_pt, regions_pt, width_pt, height_pt)
         ordered_regions = order_regions_and_lines(assigned_regions, width_pt, height_pt)
+        ordered_regions = _apply_legacy_ocr_figure_soft_delete(ordered_regions, dbnet_boxes_pt)
 
         page_doc = PageDocument(
             page_number=page_number,

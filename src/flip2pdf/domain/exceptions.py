@@ -31,3 +31,11 @@ class ExportError(Flip2PdfError):
 
 class BatchWorkerError(Flip2PdfError):
     """Raised when batch queue validation, staging, or manifest handling fails."""
+
+
+class InvalidQuadError(Flip2PdfError):
+    """Raised when a 4-point polygon quad is malformed or has zero area."""
+
+
+class BatchGateError(Flip2PdfError):
+    """Raised when a processed PDF fails pre-promotion regression checks."""

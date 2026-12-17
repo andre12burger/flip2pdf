@@ -34,6 +34,7 @@ class RescueCandidate(BaseModel):
 
     reason: RescueReason
     bbox: BBox
+    quad: tuple[tuple[float, float], ...] | None = None
     word_text: str | None = None
     confidence: float | None = None
 
@@ -125,19 +126,22 @@ def find_rescue_candidates(
     words: Sequence[WordNode],
     ios_threshold: float = 0.35,
     conf_threshold: float = 0.85,
+    dbnet_quads: Sequence[tuple[tuple[float, float], ...] | None] = (),
 ) -> tuple[RescueCandidate, ...]:
     """Identify uncovered DBNet polygons, low-confidence words, and suspicious tokens."""
     candidates: list[RescueCandidate] = []
 
-    for dbox in dbnet_boxes:
+    for idx, dbox in enumerate(dbnet_boxes):
         d_area = max(1.0, dbox.area)
         overlap_sum = sum(_intersection_area(dbox, word.bbox) for word in words)
         coverage = min(1.0, overlap_sum / d_area)
         if coverage < ios_threshold:
+            quad = dbnet_quads[idx] if idx < len(dbnet_quads) else None
             candidates.append(
                 RescueCandidate(
                     reason=RescueReason.UNCOVERED_GAP,
                     bbox=dbox,
+                    quad=quad,
                 )
             )
 
@@ -159,6 +163,7 @@ def find_rescue_candidates(
                     RescueCandidate(
                         reason=RescueReason.LOW_CONFIDENCE,
                         bbox=word.bbox,
+                        quad=word.quad,
                         word_text=word.text,
                         confidence=word.confidence,
                     )

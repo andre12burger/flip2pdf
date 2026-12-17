@@ -242,6 +242,7 @@
         <div class="pane-head">
           <span>Extracted Output Mirror</span>
           <div style="display:flex;gap:4px;">
+            <button id="btnSuppressed" title="Toggle soft-deleted tokens">Suppressed (0)</button>
             <button id="tabSpatial" class="active">Blank Page (Spatial)</button>
             <button id="tabFlow">Reading Flow</button>
           </div>
@@ -265,6 +266,7 @@ const state = {
   pageData: null,
   zoom: 1.0,
   showOverlay: true,
+  showSuppressed: false,
   source: "primary",
   rightTab: "spatial",
   confThreshold: 0.85,
@@ -435,6 +437,8 @@ function renderSplitView() {
 
   const m = d.metrics || {};
   const residual = m.residual_uncovered_boxes || 0;
+  const supCount = (d.words || []).filter((w) => w.suppressed_reason).length;
+  $("btnSuppressed").textContent = `Suppressed (${supCount})`;
   $("pageMetrics").textContent =
     `${d.classification} | strip=${d.strip_mode} | words=${d.words.length} | regions=${d.regions.length}` +
     (m.clean_word_ratio_pct !== undefined ? ` | clean=${m.clean_word_ratio_pct}%` : "") +
@@ -519,7 +523,8 @@ function renderSplitView() {
 
     if ($("chkWords").checked) {
       for (const w of d.words) {
-        const col = wordHex(w);
+        if (w.suppressed_reason && !state.showSuppressed) continue;
+        const col = w.suppressed_reason ? "#94a3b8" : wordHex(w);
         let shape;
         if (w.quad && w.quad.length === 4) {
           shape = document.createElementNS(svgNS, "polygon");
@@ -534,9 +539,10 @@ function renderSplitView() {
         shape.setAttribute("class", "word-rect");
         shape.setAttribute("data-wid", w.id);
         shape.setAttribute("fill", col);
-        shape.setAttribute("fill-opacity", "0.14");
+        shape.setAttribute("fill-opacity", w.suppressed_reason ? "0.08" : "0.14");
         shape.setAttribute("stroke", col);
         shape.setAttribute("stroke-width", "0.9");
+        if (w.suppressed_reason) shape.setAttribute("stroke-dasharray", "3 2");
         shape.addEventListener("mouseenter", (ev) => { highlightWord(w.id, true); showTooltip(ev, w); });
         shape.addEventListener("mousemove", (ev) => showTooltip(ev, w));
         shape.addEventListener("mouseleave", () => { highlightWord(w.id, false); hideTooltip(); });
@@ -557,6 +563,7 @@ function renderSplitView() {
     mirror.style.height = `${baseH}px`;
     const placed = [];
     for (const w of d.words) {
+      if (w.suppressed_reason && !state.showSuppressed) continue;
       const span = document.createElement("span");
       span.className = "sp-word";
       span.setAttribute("data-wid", w.id);
@@ -707,6 +714,7 @@ for (const paneId of ["leftBody", "rightBody"]) {
   }, { passive: false });
 }
 $("btnOverlay").onclick = () => { state.showOverlay = !state.showOverlay; $("btnOverlay").classList.toggle("active", state.showOverlay); renderSplitView(); };
+$("btnSuppressed").onclick = () => { state.showSuppressed = !state.showSuppressed; $("btnSuppressed").classList.toggle("active", state.showSuppressed); renderSplitView(); };
 $("btnSource").onclick = () => {
   state.source = state.source === "primary" ? "compare" : "primary";
   $("btnSource").textContent = state.source === "primary" ? "Processed" : "Original";

@@ -112,25 +112,74 @@ def _page_has_full_scan_image(page: Any, width_pt: float, height_pt: float) -> b
     return False
 
 
+def _extract_word_render_modes(
+    page: Any,
+    raw_words: Sequence[tuple[Any, ...]],
+) -> list[int | None]:
+    """Infer per-word PDF Tr render mode (0=visible, 3=invisible) via get_texttrace()."""
+    if not raw_words:
+        return []
+    try:
+        traces = page.get_texttrace()
+    except Exception:
+        return [None] * len(raw_words)
+
+    inv_boxes: list[tuple[float, float, float, float]] = []
+    vis_boxes: list[tuple[float, float, float, float]] = []
+    for tr in traces:
+        bb = tr.get("bbox")
+        if not bb or len(bb) < 4:
+            continue
+        t_type = int(tr.get("type", 0))
+        rect = (float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3]))
+        if t_type == 3:
+            inv_boxes.append(rect)
+        else:
+            vis_boxes.append(rect)
+
+    if not inv_boxes and not vis_boxes:
+        return [None] * len(raw_words)
+
+    modes: list[int | None] = []
+    for w in raw_words:
+        wx0, wy0, wx1, wy1 = float(w[0]), float(w[1]), float(w[2]), float(w[3])
+        cx = (wx0 + wx1) * 0.5
+        cy = (wy0 + wy1) * 0.5
+        if any(bx0 <= cx <= bx1 and by0 <= cy <= by1 for bx0, by0, bx1, by1 in inv_boxes):
+            modes.append(3)
+        elif any(bx0 <= cx <= bx1 and by0 <= cy <= by1 for bx0, by0, bx1, by1 in vis_boxes):
+            modes.append(0)
+        else:
+            modes.append(None)
+    return modes
+
+
 def _raw_words_to_nodes(
     raw_words: Sequence[tuple[Any, ...]],
     provenance: TextProvenance,
+    render_modes: Sequence[int | None] | None = None,
 ) -> tuple[WordNode, ...]:
     """Convert PyMuPDF word tuples (x0, y0, x1, y1, text, ...) into WordNodes."""
-    return tuple(
-        WordNode(
-            text=str(w[4]).strip(),
-            bbox=BBox(
-                x0=float(w[0]),
-                y0=float(w[1]),
-                x1=float(w[2]),
-                y1=float(w[3]),
-            ),
-            provenance=provenance,
+    nodes: list[WordNode] = []
+    for idx, w in enumerate(raw_words):
+        txt = str(w[4]).strip()
+        if not txt:
+            continue
+        rm = render_modes[idx] if render_modes and idx < len(render_modes) else None
+        nodes.append(
+            WordNode(
+                text=txt,
+                bbox=BBox(
+                    x0=float(w[0]),
+                    y0=float(w[1]),
+                    x1=float(w[2]),
+                    y1=float(w[3]),
+                ),
+                provenance=provenance,
+                render_mode=rm,
+            )
         )
-        for w in raw_words
-        if str(w[4]).strip()
-    )
+    return tuple(nodes)
 
 
 class PdfRepairService:
@@ -289,7 +338,10 @@ class PdfRepairService:
                                 if page_class == PageClass.VECTOR_CLEAN
                                 else TextProvenance.OCR_PASS1
                             )
-                            existing_nodes = _raw_words_to_nodes(raw_words, prov)
+                            render_modes = _extract_word_render_modes(page, raw_words)
+                            existing_nodes = _raw_words_to_nodes(
+                                raw_words, prov, render_modes=render_modes
+                            )
                             passthrough_doc = (
                                 await self._cascade_ocr.build_passthrough_page_document(
                                     image_rgb=img_rgb,
@@ -320,7 +372,12 @@ class PdfRepairService:
 
                     native_nodes: tuple[WordNode, ...] = ()
                     if page_class == PageClass.HYBRID_GAPS:
-                        native_nodes = _raw_words_to_nodes(raw_words, TextProvenance.NATIVE_VECTOR)
+                        render_modes = _extract_word_render_modes(page, raw_words)
+                        native_nodes = _raw_words_to_nodes(
+                            raw_words,
+                            TextProvenance.NATIVE_VECTOR,
+                            render_modes=render_modes,
+                        )
 
                     cascade_res = await self._cascade_ocr.process_page(
                         image_rgb=img_rgb,

@@ -52,6 +52,14 @@ class StripMode(StrEnum):
     ALL_TEXT = "all_text"
 
 
+class SuppressionReason(StrEnum):
+    """Explicit soft-delete reason preserved for HITL review."""
+
+    LEGACY_OCR_IN_FIGURE = "legacy_ocr_in_figure"
+    DUPLICATE_OVER_NATIVE = "duplicate_over_native"
+    MANUAL_REVIEW_HIDE = "manual_review_hide"
+
+
 class BBox(BaseModel):
     """Axis-aligned bounding box in PDF points or page pixels."""
 
@@ -89,6 +97,8 @@ class WordNode(BaseModel):
     angle_deg: float = 0.0
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     provenance: TextProvenance
+    render_mode: int | None = None
+    suppressed_reason: SuppressionReason | None = None
 
 
 class LineNode(BaseModel):

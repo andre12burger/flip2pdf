@@ -76,6 +76,8 @@ class BatchOptions(BaseModel):
     max_files: int = Field(default=0, ge=0)
     force: bool = False
     dry_run: bool = False
+    isolated_subprocess: bool = False
+    process_timeout_s: float = Field(default=900.0, gt=0.0)
     glossary: frozenset[str] = frozenset()
 
 

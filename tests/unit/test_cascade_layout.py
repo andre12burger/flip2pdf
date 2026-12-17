@@ -2,17 +2,34 @@
 
 from __future__ import annotations
 
-from flip2pdf.domain.ir import BBox, LayoutRegion, RegionKind, TextProvenance, WordNode
+import numpy as np
+
+from flip2pdf.domain.ir import (
+    BBox,
+    LayoutRegion,
+    LineNode,
+    RegionKind,
+    SuppressionReason,
+    TextProvenance,
+    WordNode,
+)
 from flip2pdf.domain.policies import is_corrupted_native_token
-from flip2pdf.repositories.ocr.crop_preprocessor import PreprocessedCrop
+from flip2pdf.repositories.ocr.crop_preprocessor import (
+    PreprocessedCrop,
+    compute_quad_angle_deg,
+    order_quad_points,
+    preprocess_rescue_quad,
+)
 from flip2pdf.repositories.ocr.onnx_recognizer import _poly_to_quad
 from flip2pdf.services.cascade_ocr import (
+    _apply_legacy_ocr_figure_soft_delete,
     _assign_lines_to_regions,
     _extract_table_cells,
     _group_words_into_lines,
     _is_valid_ocr_word,
     _scale_word,
 )
+from flip2pdf.services.promotion_gate import evaluate_promotion_gate
 from flip2pdf.services.spatial_merger import merge_words_by_provenance
 
 
@@ -144,3 +161,75 @@ def test_ocr_noise_gate() -> None:
     clean_a = _word("A", 10.0, 10.0, 20.0, 25.0).model_copy(update={"confidence": 0.92})
     assert _is_valid_ocr_word(noisy_m) is False
     assert _is_valid_ocr_word(clean_a) is True
+
+
+def test_perspective_warp_tilted_quad_and_inverse_mapping() -> None:
+    img = np.full((300, 400, 3), 210, dtype=np.uint8)
+    # 8-degree tilted quad
+    tilted_quad = ((80.0, 120.0), (260.0, 95.0), (265.0, 130.0), (85.0, 155.0))
+    ordered = order_quad_points(np.array(tilted_quad, dtype=np.float32))
+    assert abs(compute_quad_angle_deg(ordered)) > 5.0
+
+    warped, meta = preprocess_rescue_quad(img, tilted_quad)
+    assert warped.ndim == 3 and warped.shape[2] == 3
+    assert meta.inv_matrix is not None
+
+    mapped_box = meta.map_to_page(10.0, 5.0, float(meta.width - 10), float(meta.height - 5))
+    assert 60.0 <= mapped_box.x0 <= 100.0
+    assert 240.0 <= mapped_box.x1 <= 290.0
+
+
+def test_legacy_ocr_figure_soft_delete_preserves_visible_text() -> None:
+    inv_stray = _word("'rir", 50.0, 50.0, 75.0, 65.0).model_copy(
+        update={"provenance": TextProvenance.NATIVE_VECTOR, "render_mode": 3}
+    )
+    vis_label = _word("A1", 120.0, 120.0, 138.0, 135.0).model_copy(
+        update={"provenance": TextProvenance.NATIVE_VECTOR, "render_mode": 0}
+    )
+    fig_reg = LayoutRegion(
+        region_id="fig_0",
+        kind=RegionKind.FIGURE,
+        reading_order=0,
+        bbox=BBox(x0=10.0, y0=10.0, x1=300.0, y1=300.0),
+        lines=(
+            LineNode(
+                words=(inv_stray, vis_label),
+                bbox=BBox(x0=50.0, y0=50.0, x1=138.0, y1=135.0),
+            ),
+        ),
+    )
+    out = _apply_legacy_ocr_figure_soft_delete([fig_reg], dbnet_boxes_pt=())
+    words = out[0].lines[0].words
+    assert words[0].suppressed_reason == SuppressionReason.LEGACY_OCR_IN_FIGURE
+    assert words[1].suppressed_reason is None
+
+
+def test_promotion_gate_checks_pages_and_text(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import pymupdf
+
+    orig = tmp_path / "orig.pdf"
+    proc = tmp_path / "proc.pdf"
+    d1 = pymupdf.open()
+    p1 = d1.new_page()
+    p1.insert_text((72, 72), "Hello world from D&D 5e control plane!")
+    d1.save(orig)
+    d1.close()
+
+    d2 = pymupdf.open()
+    p2 = d2.new_page()
+    p2.insert_text((72, 72), "Hello world from D&D 5e control plane!")
+    d2.save(proc)
+    d2.close()
+
+    ok = evaluate_promotion_gate(orig, proc)
+    assert ok.passed is True
+    assert ok.page_count_in == 1 and ok.page_count_out == 1
+
+    # Empty processed PDF must fail text retention
+    d3 = pymupdf.open()
+    d3.new_page()
+    d3.save(proc)
+    d3.close()
+    bad = evaluate_promotion_gate(orig, proc)
+    assert bad.passed is False
+    assert any(r.startswith("text_retention_low") for r in bad.reasons)

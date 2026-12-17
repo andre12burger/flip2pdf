@@ -50,6 +50,7 @@ class BatchManifestEntry(BaseModel):
     file_id: str | None = None
     status: BatchItemStatus
     input_sha256: str = ""
+    engine_version: str = ""
     output_pdf: str | None = None
     ir_path: str | None = None
     exported_outputs: dict[str, str] = Field(default_factory=dict)

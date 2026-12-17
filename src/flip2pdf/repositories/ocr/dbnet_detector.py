@@ -79,7 +79,9 @@ class DbNetTextDetector:
         except Exception as exc:
             raise OcrBackendError(f"Failed to initialize DBNet text detector: {exc}") from exc
 
-    def _detect_sync(self, image_rgb: NDArray[np.uint8]) -> tuple[BBox, ...]:
+    def _detect_quads_sync(
+        self, image_rgb: NDArray[np.uint8]
+    ) -> tuple[tuple[BBox, tuple[tuple[float, float], ...]], ...]:
         engine = self._get_engine()
         res = engine(image_rgb, use_det=True, use_cls=False, use_rec=False)
 
@@ -94,16 +96,28 @@ class DbNetTextDetector:
         if raw_boxes is None:
             return ()
 
-        boxes: list[BBox] = []
+        results: list[tuple[BBox, tuple[tuple[float, float], ...]]] = []
         for poly in raw_boxes:
-            xs = [float(pt[0]) for pt in poly]
-            ys = [float(pt[1]) for pt in poly]
+            if len(poly) < 4:
+                continue
+            pts = tuple((float(pt[0]), float(pt[1])) for pt in poly[:4])
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
             x0, x1 = min(xs), max(xs)
             y0, y1 = min(ys), max(ys)
             if x1 > x0 and y1 > y0:
-                boxes.append(BBox(x0=x0, y0=y0, x1=x1, y1=y1))
-        return tuple(boxes)
+                results.append((BBox(x0=x0, y0=y0, x1=x1, y1=y1), pts))
+        return tuple(results)
+
+    def _detect_sync(self, image_rgb: NDArray[np.uint8]) -> tuple[BBox, ...]:
+        return tuple(bbox for bbox, _ in self._detect_quads_sync(image_rgb))
 
     async def detect(self, image_rgb: NDArray[np.uint8]) -> tuple[BBox, ...]:
         """Detect text-line bounding boxes in page pixel coordinates."""
         return await asyncio.to_thread(self._detect_sync, image_rgb)
+
+    async def detect_quads(
+        self, image_rgb: NDArray[np.uint8]
+    ) -> tuple[tuple[BBox, tuple[tuple[float, float], ...]], ...]:
+        """Detect text-line bounding boxes paired with their 4-point polygon quads."""
+        return await asyncio.to_thread(self._detect_quads_sync, image_rgb)
